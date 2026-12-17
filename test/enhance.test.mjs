@@ -18,11 +18,11 @@ function streamOf(chunks) {
   };
 }
 
-function harness({ config = baseConfig, getConfig: customGetConfig, chunks, live = true, maintenanceError, runMaintenance, stream: customStream, timeoutMs } = {}) {
+function harness({ config = baseConfig, getConfig: customGetConfig, chunks, live = true, liveCheck, maintenanceError, runMaintenance, stream: customStream, timeoutMs } = {}) {
   const calls = { dispatched: [], maintenance: 0 };
   const enhancer = createEnhancer({
     getConfig: customGetConfig ?? (() => config),
-    isLiveAgent: candidate => live && candidate === agent,
+    isLiveAgent: liveCheck ?? (candidate => live && candidate === agent),
     runMaintenance: runMaintenance ?? (async (_agent, operation) => {
       calls.maintenance += 1;
       if (maintenanceError) throw maintenanceError;
@@ -187,6 +187,55 @@ test('configuration changed while acquiring maintenance lock is rejected before 
   assert.equal(result.calls.dispatched.length, 0);
 });
 
+test('configuration changed to another valid route during the stream keeps the original model', async () => {
+  let config = { ...baseConfig };
+  const nextConfig = {
+    ...baseConfig,
+    model: 'next-model:free',
+    freeConfirmedModel: 'next-model:free',
+  };
+  const result = harness({
+    getConfig: () => config,
+    stream: () => (async function* () {
+      yield { type: 'text-delta', index: 0, text: 'Original route result' };
+      config = nextConfig;
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    })(),
+  });
+  const reply = await result.enhancer.enhance(agent, 'Draft', result.enhancer.getConfig().revision);
+  assert.deepEqual(reply, {
+    text: 'Original route result', provider: 'free-route', model: 'text-model:free', usageReported: false,
+  });
+  assert.equal(result.calls.dispatched.length, 1);
+  assert.equal(result.enhancer.getConfig().model, 'next-model:free');
+});
+
+test('agent or configuration invalidated during the stream rejects the completed response', async () => {
+  let alive = true;
+  const removed = harness({
+    liveCheck: candidate => alive && candidate === agent,
+    stream: () => (async function* () {
+      yield { type: 'text-delta', index: 0, text: 'Generated before removal' };
+      alive = false;
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    })(),
+  });
+  await assert.rejects(removed.enhancer.enhance(agent, 'Draft', removed.enhancer.getConfig().revision), { code: 'AGENT_NOT_LIVE' });
+  assert.equal(removed.calls.dispatched.length, 1);
+
+  let config = { ...baseConfig };
+  const unconfirmed = harness({
+    getConfig: () => config,
+    stream: () => (async function* () {
+      yield { type: 'text-delta', index: 0, text: 'Generated before config became invalid' };
+      config = { ...baseConfig, freeConfirmedModel: 'different-model' };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    })(),
+  });
+  await assert.rejects(unconfirmed.enhancer.enhance(agent, 'Draft', unconfirmed.enhancer.getConfig().revision), { code: 'CONFIG_NOT_READY' });
+  assert.equal(unconfirmed.calls.dispatched.length, 1);
+});
+
 test('caller cancellation aborts the stream and closes its iterator', async () => {
   const controller = new AbortController();
   let closeCount = 0;
@@ -267,6 +316,24 @@ test('provider failure is a single Remote-compatible error without retry', async
     return true;
   });
   assert.equal(result.calls.dispatched.length, 1);
+});
+
+test('synchronous stream creation failure is a sanitized single provider error without retry', async () => {
+  let calls = 0;
+  const result = harness({
+    stream: () => {
+      calls += 1;
+      throw new Error('internal provider detail must not leak');
+    },
+  });
+  await assert.rejects(result.enhancer.enhance(agent, 'Draft', result.enhancer.getConfig().revision), error => {
+    assert.equal(error.code, 'PROVIDER_ERROR');
+    assert.equal(error.isDSHRemoteError, true);
+    assert.equal(error.message, 'The model stream failed');
+    assert.equal(error.message.includes('internal provider detail'), false);
+    return true;
+  });
+  assert.equal(calls, 1);
 });
 
 test('the request contains only the explicitly allowed route and draft fields', async () => {

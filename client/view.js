@@ -15,6 +15,7 @@ export const zh = {
   cancelledTitle: '已取消',
   cancelledDesc: '已取消，不显示不完整的结果。',
   errorTitle: '未能完成增强',
+  retry: '重试',
   usageWarning: '模型未返回用量信息，本次用量可能未计入统计。',
   requestModel: '本次模型：',
   currentModel: '当前模型：',
@@ -46,6 +47,26 @@ export const zh = {
   error_PLUGIN_DISPOSED: '增强插件正在卸载或已不可用。',
   error_gateway_cancelled: '请求已取消。',
   error_request: '请求失败，请重新点击后重试。',
+  settingsHint: '只填写你已确认免费的路由。模型与免费确认值必须逐字一致；修改路由后要重新确认。',
+  settingsProvider: '提供商（provider）',
+  settingsModel: '模型（model）',
+  settingsMaxTokens: '输出上限（maxTokens）',
+  settingsMaxTokensHint: '256–8192 的整数，默认 2048。',
+  settingsPreference: '可选偏好',
+  settingsPreferenceHint: '最多 1000 字符；留空表示不使用额外偏好。',
+  settingsFreeConfirm: '我已确认上面的提供商与模型路由免费',
+  settingsFreeHint: '勾选后，保存时会把免费确认写入当前精确路由。更改提供商或模型后需要重新勾选。',
+  settingsSave: '保存',
+  settingsSaving: '正在保存配置…',
+  settingsSaved: '已保存。',
+  settingsSaveFailed: '保存失败，请检查输入后重试。',
+  settingsInvalidMaxTokens: '输出上限必须是 256 到 8192 的整数。',
+  settingsInvalidPreference: '偏好不能超过 1000 字符。',
+  settingsLoading: '正在读取配置…',
+  settingsUnavailable: '当前无法编辑这项配置。',
+  settingsSummaryUnconfigured: '未配置模型',
+  settingsSummaryFree: '已确认免费',
+  settingsSummaryUnconfirmed: '未确认免费',
 };
 
 export const en = {
@@ -64,6 +85,7 @@ export const en = {
   cancelledTitle: 'Cancelled',
   cancelledDesc: 'Cancelled. Partial output is not shown.',
   errorTitle: 'Enhancement not completed',
+  retry: 'Retry',
   usageWarning: 'The model did not report usage. This request may be missing from usage accounting.',
   requestModel: 'Model for this request: ',
   currentModel: 'Current model: ',
@@ -95,6 +117,26 @@ export const en = {
   error_PLUGIN_DISPOSED: 'The enhancement plugin is unloading or unavailable.',
   error_gateway_cancelled: 'The request was cancelled.',
   error_request: 'The request failed. Click again to retry.',
+  settingsHint: 'Enter only a route you have verified as free. The model and free confirmation must match exactly; re-confirm after changing the route.',
+  settingsProvider: 'Provider',
+  settingsModel: 'Model',
+  settingsMaxTokens: 'Output limit (maxTokens)',
+  settingsMaxTokensHint: 'Integer from 256 to 8192; default 2048.',
+  settingsPreference: 'Optional preference',
+  settingsPreferenceHint: 'Up to 1,000 characters. Leave empty for no extra preference.',
+  settingsFreeConfirm: 'I have confirmed that the provider and model route above is free',
+  settingsFreeHint: 'When checked, saving writes the free confirmation for this exact route. Changing the provider or model requires checking it again.',
+  settingsSave: 'Save',
+  settingsSaving: 'Saving configuration…',
+  settingsSaved: 'Saved.',
+  settingsSaveFailed: 'Save failed. Check the input and try again.',
+  settingsInvalidMaxTokens: 'The output limit must be an integer from 256 to 8192.',
+  settingsInvalidPreference: 'The preference must be 1,000 characters or fewer.',
+  settingsLoading: 'Reading configuration…',
+  settingsUnavailable: 'This configuration cannot be edited right now.',
+  settingsSummaryUnconfigured: 'No model configured',
+  settingsSummaryFree: 'Confirmed free',
+  settingsSummaryUnconfirmed: 'Not confirmed free',
 };
 
 const CSS = `
@@ -104,6 +146,7 @@ const CSS = `
 .dsh-pe-trigger:focus-visible,.dsh-pe-button:focus-visible,.dsh-pe-close:focus-visible,.dsh-pe-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-pe-trigger:disabled,.dsh-pe-button:disabled{opacity:.55;cursor:not-allowed}
 .dsh-pe-model{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.dsh-pe-reason{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
 .dsh-pe-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .dsh-pe-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:color-mix(in srgb,var(--dsw-alias-bg-base) 66%,transparent)}
 .dsh-pe-dialog{display:flex;flex-direction:column;width:min(620px,calc(100vw - 32px));max-height:min(78dvh,720px);box-sizing:border-box;background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;outline:none;overflow:hidden}
@@ -128,7 +171,7 @@ const CSS = `
 .dsh-pe-button{appearance:none;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);padding:6px 12px;font:inherit;font-size:13px;line-height:20px;cursor:pointer}
 .dsh-pe-button:hover:not(:disabled){border-color:var(--dsw-alias-border-l2)}
 .dsh-pe-button[data-primary='true']{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}
-@media (max-width:480px){.dsh-pe-entry{gap:4px}.dsh-pe-model{max-width:96px}.dsh-pe-trigger{padding:4px 7px}.dsh-pe-overlay{padding:8px}.dsh-pe-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}.dsh-pe-header{padding:12px 12px 10px}.dsh-pe-body{padding:12px}.dsh-pe-footer{padding:10px 12px 12px}.dsh-pe-textarea{min-height:150px}}
+@media (max-width:480px){.dsh-pe-entry{gap:4px}.dsh-pe-model{max-width:96px}.dsh-pe-reason{max-width:110px}.dsh-pe-trigger{padding:4px 7px}.dsh-pe-overlay{padding:8px}.dsh-pe-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}.dsh-pe-header{padding:12px 12px 10px}.dsh-pe-body{padding:12px}.dsh-pe-footer{padding:10px 12px 12px}.dsh-pe-textarea{min-height:150px}}
 @media (prefers-reduced-motion:reduce){.dsh-pe-progress::after{animation:none;width:100%}}
 `;
 
@@ -146,7 +189,10 @@ function modelText(config) {
 
 export function createView(React, dependencies) {
   const h = React.createElement;
-  return function PromptEnhancerView(props) {
+  function PromptEnhancerView(props) {
+    return h(PromptEnhancerSessionView, { ...props, key: props.sessionId });
+  }
+  function PromptEnhancerSessionView(props) {
     const { useInput, useSession, useDocumentPortal, sessionId, t: translate } = props;
     const t = typeof translate === 'function' ? translate : key => key;
     const input = useInput(snapshot => snapshot) ?? {};
@@ -154,32 +200,30 @@ export function createView(React, dependencies) {
     const removed = useSession(snapshot => snapshot.removed) ?? false;
     const openState = useSession(snapshot => snapshot.openState) ?? 'closed';
     const Portal = useDocumentPortal();
-    const identity = React.useRef(null);
-    if (identity.current === null || identity.current.sessionId !== sessionId) {
-      identity.current = {
+    const controllerRef = React.useRef(null);
+    if (controllerRef.current === null) {
+      controllerRef.current = createController({
         sessionId,
-        controller: createController({
-          sessionId,
-          getConfig: dependencies.remote
-            ? () => dependencies.remote.getConfig()
-            : async () => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }),
-          enhance: dependencies.remote
-            ? (id, text, revision, signal) => dependencies.remote.enhance(id, text, revision, signal)
-            : async () => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }),
-          copy: async text => {
-            if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-            await navigator.clipboard.writeText(text);
-          },
-        }),
-      };
+        getConfig: dependencies.remote
+          ? () => dependencies.remote.getConfig()
+          : async () => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }),
+        enhance: dependencies.remote
+          ? (id, text, revision, signal) => dependencies.remote.enhance(id, text, revision, signal)
+          : async () => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }),
+        copy: async text => {
+          if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+          await navigator.clipboard.writeText(text);
+        },
+      });
     }
-    const controller = identity.current.controller;
+    const controller = controllerRef.current;
     const [state, setState] = React.useState(() => controller.getSnapshot());
     React.useEffect(() => {
       setState(controller.getSnapshot());
       return controller.subscribe(() => setState(controller.getSnapshot()));
     }, [controller]);
     const triggerRef = React.useRef(null);
+    const entryRef = React.useRef(null);
     const dialogRef = React.useRef(null);
     const textareaRef = React.useRef(null);
     const previousPhase = React.useRef(state.phase);
@@ -206,15 +250,56 @@ export function createView(React, dependencies) {
       const previous = previousPhase.current;
       previousPhase.current = phase;
       if (typeof document === 'undefined') return;
-      if (phase !== 'idle' && previous === 'idle') {
-        const target = phase === 'success' ? textareaRef.current : dialogRef.current;
-        target?.focus?.();
-      } else if (phase === 'success' && previous === 'loading') {
-        textareaRef.current?.focus();
+      if (phase === 'success') {
+        if (previous === 'idle' || previous === 'loading') textareaRef.current?.focus();
+      } else if (phase !== 'idle') {
+        const dialog = dialogRef.current;
+        if (dialog && (previous === 'idle' || !dialog.contains(document.activeElement))) dialog.focus();
       } else if (phase === 'idle' && previous !== 'idle') {
-        triggerRef.current?.focus();
+        const trigger = triggerRef.current;
+        if (trigger && !trigger.disabled) trigger.focus();
+        else entryRef.current?.focus();
       }
     }, [phase]);
+
+    React.useEffect(() => {
+      if (!isOpen || typeof document === 'undefined') return undefined;
+      const onKeyDown = event => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          controller.close();
+          return;
+        }
+        if (event.key !== 'Tab') return;
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusable = Array.from(dialog.querySelectorAll(
+          'button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[href],[tabindex]:not([tabindex="-1"])',
+        )).filter(node => node.getAttribute('aria-hidden') !== 'true');
+        if (focusable.length === 0) {
+          event.preventDefault();
+          dialog.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        if (!dialog.contains(active)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && (active === first || active === dialog)) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      };
+      document.addEventListener('keydown', onKeyDown, true);
+      return () => document.removeEventListener('keydown', onKeyDown, true);
+    }, [isOpen, controller]);
 
     const draft = typeof input.draft === 'string' ? input.draft : '';
     if (!draft.trim()) return null;
@@ -236,41 +321,16 @@ export function createView(React, dependencies) {
     const titleId = `${uid}-title`;
     const descriptionId = `${uid}-desc`;
     const reasonId = `${uid}-reason`;
-    const displayModel = currentModel ?? t('unconfigured');
-
-    function onDialogKeyDown(event) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        controller.close();
-        return;
-      }
-      if (event.key !== 'Tab' || !dialogRef.current) return;
-      const focusable = Array.from(dialogRef.current.querySelectorAll(
-        'button:not([disabled]),textarea:not([disabled]),input:not([disabled]),[href],[tabindex]:not([tabindex="-1"])',
-      )).filter(node => node.getAttribute('aria-hidden') !== 'true');
-      if (focusable.length === 0) {
-        event.preventDefault();
-        dialogRef.current.focus();
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
+    const modelLabel = currentModel ?? t('unconfigured');
+    const showReason = disabledReason && disabledReason !== t('unconfigured') && disabledReason !== modelLabel;
 
     let modal = null;
     if (isOpen && Portal) {
       const requestModel = state.requestModel;
-      const shownModel = requestModel ? `${requestModel.provider}/${requestModel.model}` : null;
-      const headingLabel = phase === 'loading' || phase === 'success' ? t('requestModel') : t('currentModel');
-      const route = `${headingLabel}${shownModel ?? displayModel}`;
+      const showsRequestModel = phase === 'loading' || phase === 'success';
+      const shownModel = showsRequestModel && requestModel ? `${requestModel.provider}/${requestModel.model}` : null;
+      const headingLabel = showsRequestModel ? t('requestModel') : t('currentModel');
+      const route = `${headingLabel}${shownModel ?? modelLabel}`;
       let content;
       if (phase === 'loading') {
         content = [
@@ -318,6 +378,16 @@ export function createView(React, dependencies) {
             key: 'close', type: 'button', className: 'dsh-pe-button', onClick: () => controller.close(),
           }, t('close')),
         ];
+      } else if (phase === 'error') {
+        footer = [
+          h('button', {
+            key: 'retry', type: 'button', className: 'dsh-pe-button', 'data-primary': 'true',
+            disabled: !draft.trim(), onClick: () => { void controller.start(draft); },
+          }, t('retry')),
+          h('button', {
+            key: 'close', type: 'button', className: 'dsh-pe-button', onClick: () => controller.close(),
+          }, t('close')),
+        ];
       } else {
         footer = h('button', {
           type: 'button', className: 'dsh-pe-button', onClick: () => controller.close(),
@@ -327,7 +397,7 @@ export function createView(React, dependencies) {
       modal = h(Portal, null, h('div', { className: 'dsh-pe-overlay' },
         h('div', {
           ref: dialogRef, className: 'dsh-pe-dialog', role: 'dialog', 'aria-modal': 'true',
-          'aria-labelledby': titleId, 'aria-describedby': descriptionId, tabIndex: -1, onKeyDown: onDialogKeyDown,
+          'aria-labelledby': titleId, 'aria-describedby': descriptionId, tabIndex: -1,
         },
         h('div', { className: 'dsh-pe-header' },
           h('div', { className: 'dsh-pe-heading' },
@@ -354,7 +424,10 @@ export function createView(React, dependencies) {
 
     return h(React.Fragment, null,
       h('style', null, CSS),
-      h('div', { className: 'dsh-pe-entry', title: disabledReason ?? t('clickHint') },
+      h('div', {
+        ref: entryRef, className: 'dsh-pe-entry', tabIndex: -1,
+        title: disabledReason ?? t('clickHint'),
+      },
         h('button', {
           ref: triggerRef, type: 'button', className: 'dsh-pe-trigger', disabled: !canStart,
           title: disabledReason ?? t('clickHint'), 'aria-haspopup': 'dialog',
@@ -362,11 +435,15 @@ export function createView(React, dependencies) {
           onClick: () => { if (canStart) void controller.start(draft); },
         }, t('action')),
         h('span', {
-          className: 'dsh-pe-model', title: `${t('currentModel')}${displayModel}`, dir: 'auto',
-        }, displayModel),
-        disabledReason ? h('span', { id: reasonId, className: 'dsh-pe-sr' }, disabledReason) : null,
+          id: disabledReason && !showReason ? reasonId : undefined, className: 'dsh-pe-model',
+          title: `${t('currentModel')}${modelLabel}${disabledReason ? ` — ${disabledReason}` : ''}`, dir: 'auto',
+        }, modelLabel),
+        showReason ? h('span', {
+          id: reasonId, className: 'dsh-pe-reason', title: disabledReason, dir: 'auto',
+        }, disabledReason) : null,
       ),
       modal,
     );
-  };
+  }
+  return PromptEnhancerView;
 }

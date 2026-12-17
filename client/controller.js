@@ -23,8 +23,8 @@ function errorOf(error) {
 }
 
 /**
- * Session-bound UI state machine. Transport, clipboard and abort construction
- * are injected so every race can be exercised without a browser or model.
+ * 绑定会话的界面状态机。传输、剪贴板与中止器均由外部注入，
+ * 因此无需浏览器或模型即可验证每一种竞态。
  */
 export function createController({
   sessionId,

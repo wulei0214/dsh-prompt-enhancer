@@ -16,6 +16,7 @@ test('manifest, locales, patch, icon and docs are internally consistent', () => 
   assert.equal(manifest.type, 'module');
   assert.equal(manifest.engines.dsh, '>=0.3.0-rc.2 <0.3.1');
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
+  assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager'));
   assert.equal(manifest.exports['.'], './index.js');
   assert.equal(manifest.exports['./client'], './client.js');
   assert.equal(manifest.exports['./icon'], './icon.svg');
@@ -41,7 +42,7 @@ test('manifest, locales, patch, icon and docs are internally consistent', () => 
   assert.match(patch, /name: '@local\/dsh-prompt-enhancer'/);
 });
 
-test('built browser artifact registers only the approved slot and mounts the shared strict contribution', async () => {
+test('built browser artifact mounts the shared strict contribution without unsafe remote property access', async () => {
   const artifact = pathToFileURL(path.join(root, 'client.js')).href;
   let loaderCall;
   const previous = globalThis.window;
@@ -55,28 +56,36 @@ test('built browser artifact registers only the approved slot and mounts the sha
     });
     assert.deepEqual(plugin.inject, ['slots', 'locale', 'remote']);
     let mounted;
-    let registered;
+    const registrations = [];
     let dictionaries;
     const effects = [];
     const remote = {
       getConfig: async () => ({ ok: false, error: { code: 'NOT_USED', message: '' } }),
       enhance: async () => { throw new Error('must not send in mount test'); },
     };
-    const ctx = {
-      remote: {
-        async $mount(contribution) {
-          mounted = contribution;
-          this.promptEnhancer = remote;
-          return async () => {};
-        },
+    const remoteFacade = new Proxy({
+      async $mount(contribution) {
+        mounted = contribution;
+        return async () => {};
       },
+    }, {
+      get(target, property) {
+        if (property in target) return target[property];
+        throw new Error(`cannot get property "remote.${String(property)}" without inject`);
+      },
+    });
+    const ctx = {
+      remote: remoteFacade,
       get(name) { return name === 'remote.promptEnhancer' ? remote : undefined; },
       logger: { error(...args) { throw new Error(`mount log: ${args.join(' ')}`); } },
       locale: { register(namespace, values) { dictionaries = { namespace, values }; return () => {}; } },
       effect(factory) { effects.push(factory()); return () => {}; },
       slots: {
-        inject(name, callback) { assert.equal(name, 'conversation.input.right'); callback(); },
-        register(options, component) { registered = { options, component }; return () => {}; },
+        inject(name, callback) {
+          assert.ok(['conversation.input.right', 'plugins.row.config'].includes(name));
+          callback();
+        },
+        register(options, component) { registrations.push({ options, component }); return () => {}; },
       },
     };
     await plugin.apply(ctx);
@@ -87,14 +96,21 @@ test('built browser artifact registers only the approved slot and mounts the sha
       expected.descriptors.map(item => [item.namespace, item.method, item.parameters.map(parameter => parameter.wire)]),
     );
     assert.equal(mounted.descriptors.length, 2);
-    assert.equal(registered.options.name, 'conversation.input.right');
-    assert.equal(registered.options.id, 'prompt-enhancer');
-    assert.equal(registered.options.order, 30);
-    assert.equal(registered.options.locale, 'promptEnhancer');
-    assert.equal(typeof registered.component, 'function');
+    assert.equal(registrations.length, 2);
+    const composer = registrations.find(item => item.options.name === 'conversation.input.right');
+    assert.equal(composer.options.id, 'prompt-enhancer');
+    assert.equal(composer.options.order, 30);
+    assert.equal(composer.options.locale, 'promptEnhancer');
+    assert.equal(typeof composer.component, 'function');
+    const settings = registrations.find(item => item.options.name === 'plugins.row.config');
+    assert.equal(settings.options.key, '@local/dsh-prompt-enhancer#prompt-enhancer');
+    assert.equal(settings.options.locale, 'promptEnhancer');
+    assert.equal(typeof settings.component, 'function');
     assert.equal(dictionaries.namespace, 'promptEnhancer');
     assert.ok(dictionaries.values.zh.action);
     assert.ok(dictionaries.values.en.action);
+    assert.ok(dictionaries.values.zh.settingsSave);
+    assert.ok(dictionaries.values.en.settingsSave);
     assert.equal(effects.length, 1);
   } finally {
     if (previous === undefined) delete globalThis.window;

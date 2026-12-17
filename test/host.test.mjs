@@ -2,13 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, Config, normalizeConfig, name } from '../index.js';
 
-test('Config exposes a synchronous Standard Schema and safe empty defaults', () => {
+test('Config exposes a native volatile Schemastery schema and safe empty defaults', () => {
   assert.equal(name, '@local/dsh-prompt-enhancer');
+  assert.equal(Config['~standard'].vendor, 'schemastery');
   assert.equal(Config['~standard'].version, 1);
-  assert.deepEqual(Config['~standard'].validate(undefined).value, {
+  assert.equal(typeof Config.toJSON, 'function');
+  const parsed = Config['~standard'].validate(undefined);
+  assert.equal(parsed.issues, undefined);
+  assert.equal(typeof parsed.value.provider?.get, 'function');
+  assert.equal(typeof parsed.value.maxTokens?.get, 'function');
+  assert.deepEqual(normalizeConfig(parsed.value), {
     provider: '', model: '', freeConfirmedProvider: '', freeConfirmedModel: '', maxTokens: 2048, preference: '',
   });
-  assert.equal(Config['~standard'].validate({ provider: 'p', unknown: 'ignored' }).value.provider, 'p');
+  assert.deepEqual(normalizeConfig({
+    provider: { get: () => 'p' }, model: { get: () => 'm' }, freeConfirmedProvider: { get: () => 'p' },
+    freeConfirmedModel: { get: () => 'm' }, maxTokens: { get: () => 300 }, preference: { get: () => 'short' },
+  }), {
+    provider: 'p', model: 'm', freeConfirmedProvider: 'p', freeConfirmedModel: 'm', maxTokens: 300, preference: 'short',
+  });
+  assert.equal(normalizeConfig({ provider: 'p', unknown: 'ignored' }).provider, 'p');
   assert.ok(Config['~standard'].validate({ provider: 42 }).issues);
   assert.throws(() => normalizeConfig({ preference: [] }), TypeError);
 });

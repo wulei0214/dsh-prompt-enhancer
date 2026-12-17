@@ -100,8 +100,8 @@ test('cancel after usage propagates close without retrying or duplicating accoun
     stream: options => listener(options, () => source()),
   });
   await assert.rejects(enhancer.enhance(agent, 'Draft', enhancer.getConfig().revision, controller.signal), { name: 'AbortError' });
-  // The upstream saw one pull, the consumer closed it through both wrappers,
-  // and the already-reported usage is accounted once, not per wrapper layer.
+  // 上游只被拉取一次，消费者通过两层包装关闭了它，
+  // 已上报的 usage 只记账一次，不随包装层数重复。
   assert.equal(closeCount, 1);
   assert.equal(accounts.length, 1);
   assert.equal(accounts[0][2], 'session-cancel');
