@@ -1,0 +1,45 @@
+{
+  "name": "@local/dsh-prompt-enhancer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "显式触发的提示词增强：结果可编辑与复制，原草稿保持不变。",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-typert-registry"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.2 <0.3.1"
+  }
+}

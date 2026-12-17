@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Prompt enhancer",
+    "description": "Explicitly enhance the current draft once, review or edit the result and copy it. The original draft stays unchanged; model choice, free confirmation and authorization remain under your control.",
+    "detail": "docs/使用说明.md"
+  }
+}

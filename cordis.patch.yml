@@ -1,0 +1,10 @@
+- insert:
+    - id: prompt-enhancer
+      name: '@local/dsh-prompt-enhancer'
+      config:
+        provider: ''
+        model: ''
+        freeConfirmedProvider: ''
+        freeConfirmedModel: ''
+        maxTokens: 2048
+        preference: ''
