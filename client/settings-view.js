@@ -1,5 +1,24 @@
 export const SETTINGS_ROW_KEY = '@local/dsh-prompt-enhancer#prompt-enhancer';
 
+export const GLM_FREE_PRESETS = Object.freeze([
+  Object.freeze({ provider: 'zhipu', model: 'glm-4.6v-flash', label: 'GLM-4.6V-Flash' }),
+  Object.freeze({ provider: 'zhipu', model: 'glm-4.1v-thinking-flash', label: 'GLM-4.1V-Thinking-Flash' }),
+  Object.freeze({ provider: 'zhipu', model: 'glm-4v-flash', label: 'GLM-4V-Flash' }),
+]);
+
+export function presetKeyForDraft(draft) {
+  const provider = String(draft?.provider ?? '').trim();
+  const model = String(draft?.model ?? '').trim();
+  const preset = GLM_FREE_PRESETS.find(item => item.provider === provider && item.model === model);
+  return preset ? `${preset.provider}/${preset.model}` : '';
+}
+
+export function applyPresetToDraft(draft, presetKey) {
+  const preset = GLM_FREE_PRESETS.find(item => `${item.provider}/${item.model}` === presetKey);
+  if (!preset) return draft;
+  return { ...draft, provider: preset.provider, model: preset.model };
+}
+
 const SETTINGS_CSS = `
 .dsh-pe-settings{display:flex;flex-direction:column;gap:14px;max-width:640px;min-width:0;padding:4px 0}
 .dsh-pe-settings-hint{margin:0;font-size:12px;line-height:19px;color:var(--dsw-alias-label-secondary)}
@@ -84,6 +103,7 @@ export function createSettingsView(React) {
       preference: `${React.useId()}-preference`,
       confirm: `${React.useId()}-confirm`,
       hint: `${React.useId()}-hint`,
+      preset: `${React.useId()}-preset`,
     };
 
     React.useEffect(() => {
@@ -111,9 +131,17 @@ export function createSettingsView(React) {
     const disabled = saving || !writable;
     const statusKey = status;
     const statusIsError = statusKey !== '' && statusKey !== 'settingsSaved';
+    const presetValue = presetKeyForDraft(draft);
 
     function edit(field, value) {
       replaceDraft(previous => ({ ...previous, [field]: value }));
+      setStatus('');
+    }
+
+    function choosePreset(event) {
+      const key = event.target.value;
+      if (!key) return;
+      replaceDraft(previous => applyPresetToDraft(previous, key));
       setStatus('');
     }
 
@@ -152,6 +180,20 @@ export function createSettingsView(React) {
       h('style', null, SETTINGS_CSS),
       h('div', { className: 'dsh-pe-settings' },
         h('p', { className: 'dsh-pe-settings-hint' }, t('settingsHint')),
+        h('div', { className: 'dsh-pe-settings-field', 'data-wide': 'true' },
+          h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.preset }, t('settingsPresetLabel')),
+          h('select', {
+            id: ids.preset, className: 'dsh-pe-settings-input', value: presetValue, disabled: disabled,
+            'aria-describedby': `${ids.preset}-hint`,
+            onChange: choosePreset,
+          },
+            h('option', { value: '' }, t('settingsPresetCustom')),
+            ...GLM_FREE_PRESETS.map(item => h('option', {
+              key: `${item.provider}/${item.model}`, value: `${item.provider}/${item.model}`,
+            }, `${item.label} · ${item.provider}/${item.model}`)),
+          ),
+          h('span', { className: 'dsh-pe-settings-hint', id: `${ids.preset}-hint` }, t('settingsPresetHint')),
+        ),
         h('div', { className: 'dsh-pe-settings-grid' },
           h('div', { className: 'dsh-pe-settings-field' },
             h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.provider }, t('settingsProvider')),

@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { settingsDraftFromValue, settingsPatchFromDraft } from '../client/settings-view.js';
+import {
+  GLM_FREE_PRESETS, applyPresetToDraft, presetKeyForDraft,
+  settingsDraftFromValue, settingsPatchFromDraft,
+} from '../client/settings-view.js';
+
+test('Zhipu GLM free routes are offered first and only fill provider/model', () => {
+  assert.deepEqual(GLM_FREE_PRESETS.map(item => [item.provider, item.model]), [
+    ['zhipu', 'glm-4.6v-flash'],
+    ['zhipu', 'glm-4.1v-thinking-flash'],
+    ['zhipu', 'glm-4v-flash'],
+  ]);
+  const base = { provider: 'custom', model: 'custom-model', maxTokens: '2048', preference: 'keep' };
+  const chosen = applyPresetToDraft(base, 'zhipu/glm-4.1v-thinking-flash');
+  assert.deepEqual(chosen, {
+    provider: 'zhipu', model: 'glm-4.1v-thinking-flash', maxTokens: '2048', preference: 'keep',
+  });
+  assert.equal(presetKeyForDraft(chosen), 'zhipu/glm-4.1v-thinking-flash');
+  assert.equal(presetKeyForDraft(base), '');
+  assert.equal(applyPresetToDraft(base, 'zhipu/not-a-preset'), base);
+});
 
 test('settings draft reads saved values and only pre-checks a matching free confirmation', () => {
   const matching = settingsDraftFromValue({

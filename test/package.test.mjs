@@ -111,6 +111,8 @@ test('built browser artifact mounts the shared strict contribution without unsaf
     assert.ok(dictionaries.values.en.action);
     assert.ok(dictionaries.values.zh.settingsSave);
     assert.ok(dictionaries.values.en.settingsSave);
+    assert.ok(dictionaries.values.zh.settingsPresetLabel);
+    assert.ok(dictionaries.values.en.settingsPresetLabel);
     assert.equal(effects.length, 1);
   } finally {
     if (previous === undefined) delete globalThis.window;

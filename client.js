@@ -417,6 +417,9 @@ const zh = {
   error_gateway_cancelled: '请求已取消。',
   error_request: '请求失败，请重新点击后重试。',
   settingsHint: '只填写你已确认免费的路由。模型与免费确认值必须逐字一致；修改路由后要重新确认。',
+  settingsPresetLabel: '优先选择智谱 GLM 免费模型（可选）',
+  settingsPresetCustom: '自定义路由 / 手动填写',
+  settingsPresetHint: '选择后只会填入提供商与模型，不会自动勾选免费确认，也不会发起请求；请核实免费后手动确认并保存。',
   settingsProvider: '提供商（provider）',
   settingsModel: '模型（model）',
   settingsMaxTokens: '输出上限（maxTokens）',
@@ -487,6 +490,9 @@ const en = {
   error_gateway_cancelled: 'The request was cancelled.',
   error_request: 'The request failed. Click again to retry.',
   settingsHint: 'Enter only a route you have verified as free. The model and free confirmation must match exactly; re-confirm after changing the route.',
+  settingsPresetLabel: 'Preferred Zhipu GLM free models (optional)',
+  settingsPresetCustom: 'Custom route / enter manually',
+  settingsPresetHint: 'Choosing one only fills the provider and model. It does not confirm the route as free or send a request; verify it, confirm manually, and save.',
   settingsProvider: 'Provider',
   settingsModel: 'Model',
   settingsMaxTokens: 'Output limit (maxTokens)',
@@ -819,6 +825,25 @@ function createView(React, dependencies) {
 
 const SETTINGS_ROW_KEY = '@local/dsh-prompt-enhancer#prompt-enhancer';
 
+const GLM_FREE_PRESETS = Object.freeze([
+  Object.freeze({ provider: 'zhipu', model: 'glm-4.6v-flash', label: 'GLM-4.6V-Flash' }),
+  Object.freeze({ provider: 'zhipu', model: 'glm-4.1v-thinking-flash', label: 'GLM-4.1V-Thinking-Flash' }),
+  Object.freeze({ provider: 'zhipu', model: 'glm-4v-flash', label: 'GLM-4V-Flash' }),
+]);
+
+function presetKeyForDraft(draft) {
+  const provider = String(draft?.provider ?? '').trim();
+  const model = String(draft?.model ?? '').trim();
+  const preset = GLM_FREE_PRESETS.find(item => item.provider === provider && item.model === model);
+  return preset ? `${preset.provider}/${preset.model}` : '';
+}
+
+function applyPresetToDraft(draft, presetKey) {
+  const preset = GLM_FREE_PRESETS.find(item => `${item.provider}/${item.model}` === presetKey);
+  if (!preset) return draft;
+  return { ...draft, provider: preset.provider, model: preset.model };
+}
+
 const SETTINGS_CSS = `
 .dsh-pe-settings{display:flex;flex-direction:column;gap:14px;max-width:640px;min-width:0;padding:4px 0}
 .dsh-pe-settings-hint{margin:0;font-size:12px;line-height:19px;color:var(--dsw-alias-label-secondary)}
@@ -903,6 +928,7 @@ function createSettingsView(React) {
       preference: `${React.useId()}-preference`,
       confirm: `${React.useId()}-confirm`,
       hint: `${React.useId()}-hint`,
+      preset: `${React.useId()}-preset`,
     };
 
     React.useEffect(() => {
@@ -930,9 +956,17 @@ function createSettingsView(React) {
     const disabled = saving || !writable;
     const statusKey = status;
     const statusIsError = statusKey !== '' && statusKey !== 'settingsSaved';
+    const presetValue = presetKeyForDraft(draft);
 
     function edit(field, value) {
       replaceDraft(previous => ({ ...previous, [field]: value }));
+      setStatus('');
+    }
+
+    function choosePreset(event) {
+      const key = event.target.value;
+      if (!key) return;
+      replaceDraft(previous => applyPresetToDraft(previous, key));
       setStatus('');
     }
 
@@ -971,6 +1005,20 @@ function createSettingsView(React) {
       h('style', null, SETTINGS_CSS),
       h('div', { className: 'dsh-pe-settings' },
         h('p', { className: 'dsh-pe-settings-hint' }, t('settingsHint')),
+        h('div', { className: 'dsh-pe-settings-field', 'data-wide': 'true' },
+          h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.preset }, t('settingsPresetLabel')),
+          h('select', {
+            id: ids.preset, className: 'dsh-pe-settings-input', value: presetValue, disabled: disabled,
+            'aria-describedby': `${ids.preset}-hint`,
+            onChange: choosePreset,
+          },
+            h('option', { value: '' }, t('settingsPresetCustom')),
+            ...GLM_FREE_PRESETS.map(item => h('option', {
+              key: `${item.provider}/${item.model}`, value: `${item.provider}/${item.model}`,
+            }, `${item.label} · ${item.provider}/${item.model}`)),
+          ),
+          h('span', { className: 'dsh-pe-settings-hint', id: `${ids.preset}-hint` }, t('settingsPresetHint')),
+        ),
         h('div', { className: 'dsh-pe-settings-grid' },
           h('div', { className: 'dsh-pe-settings-field' },
             h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.provider }, t('settingsProvider')),
