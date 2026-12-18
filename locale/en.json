@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Prompt enhancer",
-    "description": "Click “Enhance prompt” in the session input to send the current draft for one enhancement. On success, the result replaces the input text in place; use “Restore original” to bring the draft back. Nothing is sent automatically. You can cancel while it is running, and failures or incomplete output leave the draft unchanged. Manage model routes and free confirmation in the plugin settings.",
+    "description": "Click the four-point star in the input bar to enhance the current draft once with the model currently selected for this session. No separate model configuration is needed. The result replaces the draft in place and can be restored; cancel while waiting, failures never alter the draft, and no chat message is sent automatically. After switching the session model, the next enhancement follows the new model.",
     "detail": "docs/使用说明.md"
   }
 }

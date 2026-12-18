@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-prompt-enhancer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "显式触发的提示词增强：结果可编辑与复制，原草稿保持不变。",
+  "description": "跟随当前会话模型的输入框内提示词增强：直接替换草稿并可恢复原文，不自动发送。",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
@@ -34,14 +34,10 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-plugin-manager",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-typert-registry"
       ]
     }
-  },
-  "dependencies": {
-    "@deepseek-ai/schemastery": "3.19.0"
   },
   "engines": {
     "dsh": ">=0.3.0-rc.2 <0.3.1"

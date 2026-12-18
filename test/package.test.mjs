@@ -11,16 +11,22 @@ const manifest = JSON.parse(read('package.json'));
 
 test('manifest, locales, patch, icon and docs are internally consistent', () => {
   assert.equal(manifest.name, '@local/dsh-prompt-enhancer');
-  assert.equal(manifest.version, '0.1.0');
+  assert.equal(manifest.version, '0.2.0');
   assert.equal(manifest.private, true);
   assert.equal(manifest.type, 'module');
   assert.equal(manifest.engines.dsh, '>=0.3.0-rc.2 <0.3.1');
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
-  assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager'));
+  assert.equal(manifest.dependencies, undefined);
+  assert.deepEqual(manifest.dsh.client.inject, [
+    '@deepseek-ai/dsh-client-ui-conversation',
+    '@deepseek-ai/dsh-client-locale',
+    '@deepseek-ai/dsh-typert-registry',
+  ]);
+  assert.equal(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager'), false);
   assert.equal(manifest.exports['.'], './index.js');
   assert.equal(manifest.exports['./client'], './client.js');
   assert.equal(manifest.exports['./icon'], './icon.svg');
-  for (const relative of [...manifest.files, 'scripts/build.mjs']) {
+  for (const relative of [...manifest.files, 'scripts/build.mjs', 'README.md']) {
     if (relative.includes('*')) continue;
     const target = path.join(root, relative);
     assert.ok(fs.existsSync(target), `missing package resource ${relative}`);
@@ -31,18 +37,18 @@ test('manifest, locales, patch, icon and docs are internally consistent', () => 
     assert.ok(data.meta.description.length > 20);
     assert.equal(data.meta.detail, 'docs/使用说明.md');
   }
+  const zh = JSON.parse(read('locale/zh.json'));
+  assert.match(zh.meta.description, /当前会话/);
+  assert.doesNotMatch(zh.meta.description, /插件配置|免费确认/);
   const icon = read('icon.svg');
   assert.match(icon, /^<svg[^>]+width="64"[^>]+height="64"[^>]+viewBox="0 0 64 64"/);
   assert.ok(Buffer.byteLength(icon) < 256 * 1024);
   const patch = read('cordis.patch.yml');
-  for (const field of ['provider', 'model', 'freeConfirmedProvider', 'freeConfirmedModel']) {
-    assert.match(patch, new RegExp(`${field}: ''`));
-  }
-  assert.match(patch, /maxTokens: 2048/);
   assert.match(patch, /name: '@local\/dsh-prompt-enhancer'/);
+  assert.doesNotMatch(patch, /provider:|model:|freeConfirmed|maxTokens|preference|config:/);
 });
 
-test('built browser artifact mounts the shared strict contribution without unsafe remote property access', async () => {
+test('built browser artifact mounts only the conversation icon and no settings page', async () => {
   const artifact = pathToFileURL(path.join(root, 'client.js')).href;
   let loaderCall;
   const previous = globalThis.window;
@@ -60,7 +66,6 @@ test('built browser artifact mounts the shared strict contribution without unsaf
     let dictionaries;
     const effects = [];
     const remote = {
-      getConfig: async () => ({ ok: false, error: { code: 'NOT_USED', message: '' } }),
       enhance: async () => { throw new Error('must not send in mount test'); },
     };
     const remoteFacade = new Proxy({
@@ -82,7 +87,7 @@ test('built browser artifact mounts the shared strict contribution without unsaf
       effect(factory) { effects.push(factory()); return () => {}; },
       slots: {
         inject(name, callback) {
-          assert.ok(['conversation.input.right', 'plugins.row.config'].includes(name));
+          assert.equal(name, 'conversation.input.right');
           callback();
         },
         register(options, component) { registrations.push({ options, component }); return () => {}; },
@@ -95,24 +100,21 @@ test('built browser artifact mounts the shared strict contribution without unsaf
       mounted.descriptors.map(item => [item.namespace, item.method, item.parameters.map(parameter => parameter.wire)]),
       expected.descriptors.map(item => [item.namespace, item.method, item.parameters.map(parameter => parameter.wire)]),
     );
-    assert.equal(mounted.descriptors.length, 2);
-    assert.equal(registrations.length, 2);
-    const composer = registrations.find(item => item.options.name === 'conversation.input.right');
+    assert.equal(mounted.descriptors.length, 1);
+    assert.deepEqual(mounted.descriptors[0].parameters.map(parameter => parameter.wire), ['agentId', 'text']);
+    assert.equal(registrations.length, 1);
+    const [composer] = registrations;
+    assert.equal(composer.options.name, 'conversation.input.right');
     assert.equal(composer.options.id, 'prompt-enhancer');
     assert.equal(composer.options.order, 30);
     assert.equal(composer.options.locale, 'promptEnhancer');
     assert.equal(typeof composer.component, 'function');
-    const settings = registrations.find(item => item.options.name === 'plugins.row.config');
-    assert.equal(settings.options.key, '@local/dsh-prompt-enhancer#prompt-enhancer');
-    assert.equal(settings.options.locale, 'promptEnhancer');
-    assert.equal(typeof settings.component, 'function');
     assert.equal(dictionaries.namespace, 'promptEnhancer');
-    assert.ok(dictionaries.values.zh.action);
-    assert.ok(dictionaries.values.en.action);
-    assert.ok(dictionaries.values.zh.settingsSave);
-    assert.ok(dictionaries.values.en.settingsSave);
-    assert.ok(dictionaries.values.zh.settingsPresetLabel);
-    assert.ok(dictionaries.values.en.settingsPresetLabel);
+    for (const key of ['action', 'loading', 'cancel', 'restoreOriginal', 'error_MODEL_NOT_SELECTED', 'error_PROVIDER_BUSY']) {
+      assert.ok(dictionaries.values.zh[key], `missing zh.${key}`);
+      assert.ok(dictionaries.values.en[key], `missing en.${key}`);
+    }
+    assert.equal('settingsPresetLabel' in dictionaries.values.zh, false);
     assert.equal(effects.length, 1);
   } finally {
     if (previous === undefined) delete globalThis.window;
@@ -120,22 +122,26 @@ test('built browser artifact mounts the shared strict contribution without unsaf
   }
 });
 
-test('browser artifact replaces drafts without submitting messages or opening its own HTTP transport', () => {
+test('browser artifact replaces drafts without submitting messages, reading config or opening its own HTTP transport', () => {
   const source = read('client.js');
   assert.match(source, /actions\.setDraft\(text\)/);
   assert.match(source, /controller\.noteDraft\(draft\)/);
   assert.doesNotMatch(source, /\bsubmit\s*\(/);
   assert.doesNotMatch(source, /\bfetch\s*\(/);
   assert.doesNotMatch(source, /XMLHttpRequest|WebSocket\(/);
+  assert.doesNotMatch(source, /getConfig|refreshConfig|createSettingsView|SETTINGS_ROW_KEY|setInterval/);
   assert.match(source, /ctx\.remote\.\$mount/);
+  assert.match(source, /dependencies\.remote\.enhance\(id, text, signal\)/);
 });
 
-test('browser artifact uses an icon-only trigger with tooltip and no legacy text-button styles', () => {
+test('browser artifact uses an icon-only trigger with tooltip and no legacy text-button or settings styles', () => {
   const source = read('client.js');
   for (const className of ['dsh-pe-entry', 'dsh-pe-trigger', 'dsh-pe-tooltip', 'dsh-pe-icon', 'dsh-pe-spin', 'dsh-pe-sr']) {
     assert.ok(source.includes(`.${className}`) || source.includes(`'${className}'`), `missing ${className}`);
   }
-  for (const obsolete of ['dsh-pe-button', 'dsh-pe-status', 'dsh-pe-progress', 'dsh-pe-indeterminate']) {
+  for (const obsolete of [
+    'dsh-pe-button', 'dsh-pe-status', 'dsh-pe-progress', 'dsh-pe-indeterminate', 'dsh-pe-settings',
+  ]) {
     assert.equal(source.includes(obsolete), false, `obsolete style ${obsolete} remains`);
   }
   assert.match(source, /aria-label/);

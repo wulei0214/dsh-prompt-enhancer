@@ -16,7 +16,6 @@ const artifact = `window.__ModuleLoader__.load({
 ${stripExports(read('lib/wire.js'))}
 ${stripExports(read('client/controller.js'))}
 ${stripExports(read('client/view.js'))}
-${stripExports(read('client/settings-view.js'))}
     return {
       inject: ['slots', 'locale', 'remote'],
       async apply(ctx) {
@@ -32,18 +31,12 @@ ${stripExports(read('client/settings-view.js'))}
         }
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'prompt enhancer: dictionaries');
         const View = createView(React, { get available() { return available; }, get remote() { return remote; } });
-        const SettingsView = createSettingsView(React);
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
           name: 'conversation.input.right',
           id: 'prompt-enhancer',
           order: 30,
           locale: NS,
         }, View));
-        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-          name: 'plugins.row.config',
-          key: SETTINGS_ROW_KEY,
-          locale: NS,
-        }, SettingsView));
       },
     };
   },

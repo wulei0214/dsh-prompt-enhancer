@@ -1,14 +1,3 @@
-const EMPTY_CONFIG = Object.freeze({
-  provider: '', model: '', revision: '', ready: false, confirmedFree: false, maxTokens: 2048,
-});
-
-function validConfig(value) {
-  return Boolean(value && typeof value === 'object'
-    && typeof value.provider === 'string' && typeof value.model === 'string'
-    && typeof value.revision === 'string' && typeof value.ready === 'boolean'
-    && typeof value.confirmedFree === 'boolean' && Number.isInteger(value.maxTokens));
-}
-
 function validResult(value) {
   return Boolean(value && typeof value === 'object' && typeof value.text === 'string'
     && typeof value.provider === 'string' && typeof value.model === 'string'
@@ -32,12 +21,11 @@ function errorOf(error) {
 }
 
 /**
- * 绑定会话的界面状态机。传输、剪贴板与中止器均由外部注入，
+ * 绑定会话的界面状态机。传输、草稿读写与中止器均由外部注入，
  * 因此无需浏览器或模型即可验证每一种竞态。
  */
 export function createController({
   sessionId,
-  getConfig,
   enhance,
   copy,
   getDraft,
@@ -45,7 +33,7 @@ export function createController({
   createAbort = () => new AbortController(),
 }) {
   if (typeof sessionId !== 'string' || !sessionId) throw new TypeError('sessionId is required');
-  if (typeof getConfig !== 'function' || typeof enhance !== 'function') {
+  if (typeof enhance !== 'function') {
     throw new TypeError('Remote dependencies are required');
   }
   if (typeof getDraft !== 'function' || typeof setDraft !== 'function') {
@@ -55,15 +43,11 @@ export function createController({
   let disposed = false;
   let active;
   let requestSeq = 0;
-  let configSeq = 0;
   let copySeq = 0;
   let emptyCloseTimer = null;
   let currentSessionId = sessionId;
   let state = Object.freeze({
     phase: 'idle',
-    config: EMPTY_CONFIG,
-    configLoaded: false,
-    configError: null,
     requestModel: null,
     result: null,
     text: '',
@@ -84,46 +68,14 @@ export function createController({
     return () => { listeners.delete(listener); };
   }
 
-  async function refreshConfig() {
-    if (disposed) return state.config;
-    const seq = ++configSeq;
-    let response;
-    try {
-      response = await getConfig();
-    } catch {
-      response = { ok: false, error: { code: 'CONFIG_UNAVAILABLE' } };
-    }
-    if (disposed || seq !== configSeq) return state.config;
-    if (response?.ok !== true || !validConfig(response.value)) {
-      const errorCode = response?.error?.code ?? 'CONFIG_UNAVAILABLE';
-      if (state.configLoaded && state.configError === errorCode) return state.config;
-      set({ configLoaded: true, configError: errorCode });
-      return state.config;
-    }
-    const next = Object.freeze({ ...response.value });
-    const previous = state.config;
-    const same = state.configLoaded && state.configError === null
-      && previous.provider === next.provider && previous.model === next.model
-      && previous.revision === next.revision && previous.ready === next.ready
-      && previous.confirmedFree === next.confirmedFree && previous.maxTokens === next.maxTokens;
-    if (!same) set({ config: next, configLoaded: true, configError: null });
-    return same ? previous : next;
-  }
-
   async function start(text) {
     if (disposed || state.phase === 'loading' || active) return false;
-    const displayed = state.config;
     const requestId = ++requestSeq;
     const controller = createAbort();
     const base = {
-      requestModel: { provider: displayed.provider, model: displayed.model },
+      requestModel: null,
       result: null, text: '', error: null, copyStatus: 'idle',
     };
-    if (state.configError || !displayed.ready || !displayed.provider || !displayed.model
-        || !displayed.revision || !displayed.confirmedFree) {
-      set({ ...base, phase: 'error', error: { code: 'CONFIG_NOT_READY', message: '' } });
-      return false;
-    }
     if (typeof text !== 'string' || !text.trim()) {
       set({ ...base, phase: 'error', error: { code: 'EMPTY_INPUT', message: '' } });
       return false;
@@ -133,25 +85,12 @@ export function createController({
       return false;
     }
 
-    active = { requestId, controller, stage: 'config', sessionId: currentSessionId };
+    active = { requestId, controller, sessionId: currentSessionId };
     set({ ...base, phase: 'loading' });
-    const fresh = await refreshConfig();
-    if (disposed || active?.requestId !== requestId) return false;
-    if (state.configError) {
-      active = undefined;
-      set({ phase: 'error', error: { code: 'CONFIG_UNAVAILABLE', message: '' } });
-      return false;
-    }
-    if (fresh.revision !== displayed.revision) {
-      active = undefined;
-      set({ phase: 'error', error: { code: 'CONFIG_CHANGED', message: '' } });
-      return false;
-    }
-
-    active.stage = 'enhance';
     let response;
     try {
-      response = await enhance(currentSessionId, text, fresh.revision, controller.signal);
+      // Host 在维护锁内读取当前会话模型；客户端不缓存或指定模型路由。
+      response = await enhance(currentSessionId, text, controller.signal);
     } catch {
       response = { ok: false, error: { code: 'REQUEST_FAILED', message: '' } };
     }
@@ -177,7 +116,6 @@ export function createController({
       return false;
     }
     set({ phase: 'error', result: null, text: '', error });
-    if (error.code === 'CONFIG_CHANGED') void refreshConfig();
     return false;
   }
 
@@ -308,7 +246,6 @@ export function createController({
     active = undefined;
     current?.controller.abort();
     ++requestSeq;
-    ++configSeq;
     ++copySeq;
     cancelEmptyClose();
     listeners.clear();
@@ -316,7 +253,7 @@ export function createController({
 
   return {
     get sessionId() { return currentSessionId; },
-    getSnapshot, subscribe, refreshConfig, start, cancel, close, noteDraft, setText, copyResult,
+    getSnapshot, subscribe, start, cancel, close, noteDraft, setText, copyResult,
     applyResult, restoreOriginal, dispose,
   };
 }
