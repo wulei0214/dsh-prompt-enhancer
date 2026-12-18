@@ -15,6 +15,15 @@ function validResult(value) {
     && typeof value.usageReported === 'boolean');
 }
 
+function draftOf(value) {
+  if (!value || typeof value !== 'object') return null;
+  const text = typeof value.text === 'string'
+    ? value.text
+    : typeof value.draft === 'string' ? value.draft : null;
+  if (text === null || !('revision' in value)) return null;
+  return { text, revision: value.revision };
+}
+
 function errorOf(error) {
   return {
     code: typeof error?.code === 'string' ? error.code : 'REQUEST_FAILED',
@@ -31,11 +40,16 @@ export function createController({
   getConfig,
   enhance,
   copy,
+  getDraft,
+  setDraft,
   createAbort = () => new AbortController(),
 }) {
   if (typeof sessionId !== 'string' || !sessionId) throw new TypeError('sessionId is required');
   if (typeof getConfig !== 'function' || typeof enhance !== 'function') {
     throw new TypeError('Remote dependencies are required');
+  }
+  if (typeof getDraft !== 'function' || typeof setDraft !== 'function') {
+    throw new TypeError('Draft dependencies are required');
   }
   const listeners = new Set();
   let disposed = false;
@@ -52,6 +66,7 @@ export function createController({
     requestModel: null,
     result: null,
     text: '',
+    originalDraft: null,
     error: null,
     copyStatus: 'idle',
   });
@@ -187,6 +202,48 @@ export function createController({
     });
   }
 
+  async function applyResult(expectedDraftRev) {
+    if (disposed || state.phase !== 'success' || !state.result) return false;
+    let current;
+    try {
+      current = draftOf(getDraft());
+    } catch {
+      current = null;
+    }
+    if (!current || current.revision !== expectedDraftRev) {
+      set({ phase: 'error', result: null, text: '', error: { code: 'DRAFT_CHANGED', message: '' } });
+      return false;
+    }
+
+    const enhanced = state.result.text;
+    try {
+      await setDraft(enhanced);
+    } catch {
+      set({ phase: 'error', result: null, text: '', error: { code: 'DRAFT_WRITE_FAILED', message: '' } });
+      return false;
+    }
+    if (disposed) return false;
+    set({ originalDraft: Object.freeze(current), text: enhanced, error: null });
+    return true;
+  }
+
+  async function restoreOriginal() {
+    if (disposed || !state.originalDraft) return false;
+    const original = state.originalDraft;
+    try {
+      await setDraft(original.text);
+    } catch {
+      set({ phase: 'error', error: { code: 'DRAFT_WRITE_FAILED', message: '' } });
+      return false;
+    }
+    if (disposed) return false;
+    set({
+      phase: 'idle', requestModel: null, result: null, text: '', originalDraft: null,
+      error: null, copyStatus: 'idle',
+    });
+    return true;
+  }
+
   function setText(text) {
     if (state.phase !== 'success' || typeof text !== 'string') return;
     ++copySeq;
@@ -226,6 +283,7 @@ export function createController({
 
   return {
     get sessionId() { return currentSessionId; },
-    getSnapshot, subscribe, refreshConfig, start, cancel, close, setText, copyResult, dispose,
+    getSnapshot, subscribe, refreshConfig, start, cancel, close, setText, copyResult,
+    applyResult, restoreOriginal, dispose,
   };
 }

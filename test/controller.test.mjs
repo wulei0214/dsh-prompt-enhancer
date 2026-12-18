@@ -19,15 +19,18 @@ function deferred() {
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
-function fixture({ currentConfig = config, getConfig, enhance, copy } = {}) {
-  const calls = { config: 0, enhance: [], copy: [] };
+function fixture({ currentConfig = config, getConfig, enhance, copy, getDraft, setDraft } = {}) {
+  const calls = { config: 0, enhance: [], copy: [], draft: [], writes: [] };
+  let draft = { text: 'Current draft', revision: 1 };
   const controller = createController({
     sessionId: 'session-1',
     getConfig: getConfig ?? (async () => { calls.config += 1; return { ok: true, value: currentConfig }; }),
     enhance: enhance ?? (async (...args) => { calls.enhance.push(args); return success; }),
     copy: copy ?? (async text => { calls.copy.push(text); }),
+    getDraft: getDraft ?? (() => { calls.draft.push({ ...draft }); return { ...draft }; }),
+    setDraft: setDraft ?? (text => { calls.writes.push(text); draft = { text, revision: draft.revision + 1 }; }),
   });
-  return { controller, calls };
+  return { controller, calls, get draft() { return draft; }, set draft(value) { draft = value; } };
 }
 
 test('double click while loading creates only one Host enhancement call', async () => {
@@ -193,4 +196,57 @@ test('host failure code is retained and cancellation through close aborts loadin
   gate.resolve(success);
   await pending;
   assert.equal(second.controller.getSnapshot().phase, 'idle');
+});
+
+test('successful enhancement replaces the unchanged draft and can restore the original', async () => {
+  const fixtureState = fixture();
+  const { controller, calls } = fixtureState;
+  await controller.refreshConfig();
+  assert.equal(await controller.start('Current draft'), true);
+
+  assert.equal(await controller.applyResult(1), true);
+  assert.deepEqual(calls.writes, ['Enhanced text']);
+  assert.deepEqual(controller.getSnapshot().originalDraft, {
+    text: 'Current draft', revision: 1,
+  });
+  assert.equal(fixtureState.draft.text, 'Enhanced text');
+
+  fixtureState.draft = { text: 'User edited enhanced text', revision: 3 };
+  assert.equal(await controller.restoreOriginal(), true);
+  assert.deepEqual(calls.writes, ['Enhanced text', 'Current draft']);
+  assert.equal(controller.getSnapshot().originalDraft, null);
+  assert.equal(fixtureState.draft.text, 'Current draft');
+});
+
+test('draft revision changes during the request prevent replacement', async () => {
+  const fixtureState = fixture();
+  const { controller, calls } = fixtureState;
+  await controller.refreshConfig();
+  assert.equal(await controller.start('Current draft'), true);
+  fixtureState.draft = { text: 'Edited while waiting', revision: 2 };
+
+  assert.equal(await controller.applyResult(1), false);
+  assert.deepEqual(calls.writes, []);
+  assert.equal(controller.getSnapshot().originalDraft, null);
+  assert.equal(controller.getSnapshot().error.code, 'DRAFT_CHANGED');
+  assert.equal(fixtureState.draft.text, 'Edited while waiting');
+});
+
+test('failed or cancelled enhancement never writes or snapshots the draft', async () => {
+  const failed = fixture({ enhance: async () => ({ ok: false, error: { code: 'TIMEOUT' } }) });
+  await failed.controller.refreshConfig();
+  assert.equal(await failed.controller.start('Current draft'), false);
+  assert.deepEqual(failed.calls.writes, []);
+  assert.equal(failed.controller.getSnapshot().originalDraft, null);
+
+  const gate = deferred();
+  const cancelled = fixture({ enhance: () => gate.promise });
+  await cancelled.controller.refreshConfig();
+  const pending = cancelled.controller.start('Current draft');
+  await tick();
+  cancelled.controller.cancel();
+  gate.resolve(success);
+  assert.equal(await pending, false);
+  assert.deepEqual(cancelled.calls.writes, []);
+  assert.equal(cancelled.controller.getSnapshot().originalDraft, null);
 });
