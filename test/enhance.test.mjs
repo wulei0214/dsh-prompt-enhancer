@@ -107,7 +107,9 @@ test('success sends one exact route request with only current draft and live ses
   assert.equal(result.calls.dispatched[0].provider, 'free-route');
   assert.equal(result.calls.dispatched[0].model, 'text-model:free');
   assert.equal(result.calls.dispatched[0].sessionId, 'session-1');
-  assert.deepEqual(result.calls.dispatched[0].messages, [{ role: 'user', content: 'Current draft' }]);
+  assert.deepEqual(result.calls.dispatched[0].messages, [{
+    role: 'user', content: [{ type: 'text', text: 'Current draft' }],
+  }]);
   assert.equal(result.calls.dispatched[0].temperature, undefined);
   assert.equal(result.calls.dispatched[0].maxTokens, 2048);
   assert.equal(result.calls.dispatched[0].tools, undefined);
@@ -141,6 +143,43 @@ for (const reason of ['error', 'aborted', 'max-tokens', 'tool-calls']) {
     assert.equal(result.calls.dispatched.length, 1);
   });
 }
+
+for (const [failureCode, expectedCode] of [
+  ['RATE_LIMIT', 'PROVIDER_BUSY'],
+  ['QUOTA_EXCEEDED', 'PROVIDER_BUSY'],
+  ['AUTH', 'PROVIDER_CONFIG'],
+  ['INVALID_REQUEST', 'PROVIDER_CONFIG'],
+  ['TIMEOUT', 'TIMEOUT'],
+  ['EMPTY_RESPONSE', 'EMPTY_RESPONSE'],
+  ['TRANSPORT', 'PROVIDER_ERROR'],
+  ['SERVER', 'PROVIDER_ERROR'],
+]) {
+  test(`provider finish error ${failureCode} is mapped to ${expectedCode} without leaking upstream details`, async () => {
+    const result = harness({ chunks: [
+      { type: 'text-delta', index: 0, text: 'partial output' },
+      { type: 'finish', reason: { kind: 'error', failure: {
+        code: failureCode, message: 'upstream secret detail must stay private', status: 429,
+      } } },
+    ] });
+    await assert.rejects(result.enhancer.enhance(agent, 'Draft', result.enhancer.getConfig().revision), error => {
+      assert.equal(error.code, expectedCode);
+      assert.equal(error.isDSHRemoteError, true);
+      assert.equal('upstream secret detail' in error, false);
+      assert.equal(error.message.includes('upstream secret detail'), false);
+      return true;
+    });
+    assert.equal(result.calls.dispatched.length, 1);
+  });
+}
+
+test('token-limited output is reported truncation instead of a successful edit', async () => {
+  const result = harness({ chunks: [
+    { type: 'text-delta', index: 0, text: 'half a prompt' },
+    { type: 'finish', reason: { kind: 'max-tokens' } },
+  ] });
+  await assert.rejects(result.enhancer.enhance(agent, 'Draft', result.enhancer.getConfig().revision), { code: 'RESPONSE_TRUNCATED' });
+  assert.equal(result.calls.dispatched.length, 1);
+});
 
 test('missing finish or empty text is rejected, and missing usage is reported honestly', async () => {
   const noFinish = harness({ chunks: [{ type: 'text-delta', index: 0, text: 'incomplete' }] });
