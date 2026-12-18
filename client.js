@@ -335,7 +335,8 @@ function createController({
     }
     ++copySeq;
     set({
-      phase: 'idle', requestModel: null, result: null, text: '', error: null, copyStatus: 'idle',
+      phase: 'idle', requestModel: null, result: null, text: '', originalDraft: null,
+      error: null, copyStatus: 'idle',
     });
   }
 
@@ -657,6 +658,9 @@ function createView(React, dependencies) {
 
     const phase = state.phase;
     const draft = typeof input.draft === 'string' ? input.draft : '';
+    React.useEffect(() => {
+      if (!draft.trim()) controller.close();
+    }, [controller, draft]);
     if (!draft.trim()) return null;
 
     const config = state.config;
@@ -713,6 +717,7 @@ function createView(React, dependencies) {
   }
   return PromptEnhancerView;
 }
+
 const SETTINGS_ROW_KEY = '@local/dsh-prompt-enhancer#prompt-enhancer';
 
 const GLM_FREE_PRESETS = Object.freeze([
