@@ -120,12 +120,11 @@ test('built browser artifact mounts the shared strict contribution without unsaf
   }
 });
 
-test('browser artifact never writes drafts, submits messages, or opens its own HTTP transport', () => {
+test('browser artifact replaces drafts without submitting messages or opening its own HTTP transport', () => {
   const source = read('client.js');
-  assert.doesNotMatch(source, /\bsetDraft\b/);
+  assert.match(source, /actions\.setDraft\(text\)/);
   assert.doesNotMatch(source, /\bsubmit\s*\(/);
   assert.doesNotMatch(source, /\bfetch\s*\(/);
   assert.doesNotMatch(source, /XMLHttpRequest|WebSocket\(/);
-  assert.match(source, /navigator\.clipboard\?\.writeText/);
   assert.match(source, /ctx\.remote\.\$mount/);
 });

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Prompt enhancer",
-    "description": "Explicitly enhance the current draft once, review or edit the result and copy it. The original draft stays unchanged; model choice, free confirmation and authorization remain under your control.",
+    "description": "Click “Enhance prompt” in the session input to send the current draft for one enhancement. On success, the result replaces the input text in place; use “Restore original” to bring the draft back. Nothing is sent automatically. You can cancel while it is running, and failures or incomplete output leave the draft unchanged. Manage model routes and free confirmation in the plugin settings.",
     "detail": "docs/使用说明.md"
   }
 }
