@@ -1,3 +1,5 @@
+import { LIMITS } from '../lib/wire.js';
+
 export const NS = 'promptEnhancer';
 export const zh = {
   action: '增强提示词',
@@ -6,15 +8,14 @@ export const zh = {
   cancel: '取消',
   restoreOriginal: '恢复原文',
   emptyDraft: '请先输入草稿。',
-  retry: '重试',
   sessionBusy: '会话正在运行，请稍候。',
   inputLocked: '当前输入已锁定。',
   sessionUnavailable: '当前会话不可用。',
   serviceUnavailable: '增强服务不可用。',
-  draftTooLong: '草稿超过 20,000 字符上限。',
+  draftTooLong: `草稿超过 ${LIMITS.draftMax.toLocaleString('en-US')} 字符上限。`,
   error_MODEL_NOT_SELECTED: '当前会话还没有选择模型，请先在输入框选择模型。',
   error_EMPTY_INPUT: '请先输入草稿。',
-  error_INPUT_TOO_LONG: '草稿超过 20,000 字符上限，未发送。',
+  error_INPUT_TOO_LONG: `草稿超过 ${LIMITS.draftMax.toLocaleString('en-US')} 字符上限，未发送。`,
   error_SERVICE_UNAVAILABLE: '增强服务不可用。',
   error_AGENT_BUSY: '会话正在运行，当前请求未发送；请等待后再试。',
   error_AGENT_NOT_LIVE: '目标会话已不可用，请切换会话后重试。',
@@ -41,15 +42,14 @@ export const en = {
   cancel: 'Cancel',
   restoreOriginal: 'Restore original',
   emptyDraft: 'Enter a draft first.',
-  retry: 'Retry',
   sessionBusy: 'The session is running. Please wait.',
   inputLocked: 'The current input is locked.',
   sessionUnavailable: 'This session is unavailable.',
   serviceUnavailable: 'Enhancement service unavailable.',
-  draftTooLong: 'The draft exceeds 20,000 characters.',
+  draftTooLong: `The draft exceeds ${LIMITS.draftMax.toLocaleString('en-US')} characters.`,
   error_MODEL_NOT_SELECTED: 'No model is selected for this session. Choose one in the input bar first.',
   error_EMPTY_INPUT: 'Enter a draft first.',
-  error_INPUT_TOO_LONG: 'The draft exceeds 20,000 characters and was not sent.',
+  error_INPUT_TOO_LONG: `The draft exceeds ${LIMITS.draftMax.toLocaleString('en-US')} characters and was not sent.`,
   error_SERVICE_UNAVAILABLE: 'Enhancement service unavailable.',
   error_AGENT_BUSY: 'The session is busy and the request was not sent. Try again when it is idle.',
   error_AGENT_NOT_LIVE: 'The target session is no longer available. Switch sessions and try again.',
@@ -61,6 +61,8 @@ export const en = {
   error_PROVIDER_CONFIG: 'The selected session model rejected the request. Switch models or check that route configuration.',
   error_RESPONSE_TRUNCATED: 'The output reached its length limit. The incomplete result was not used to replace the draft.',
   error_INVALID_RESPONSE: 'The response format was invalid. Try again.',
+  error_DRAFT_CHANGED: 'The draft changed while enhancing, so your new text was not overwritten. Try again.',
+  error_DRAFT_WRITE_FAILED: 'Could not update the input box. Try again.',
   error_CANCELLED: 'The request was cancelled.',
   error_PLUGIN_DISPOSED: 'The enhancement plugin is unloading or unavailable.',
   error_gateway_cancelled: 'The request was cancelled.',
@@ -68,13 +70,13 @@ export const en = {
 };
 
 const CSS = `
-.dsh-pe-entry{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;--dsh-pe-ink:#00232c;--dsh-pe-bg:#e7f0f2;--dsh-pe-hover:#d8e9ed;--dsh-pe-tip:#405a61}
+.dsh-pe-entry{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;--dsh-pe-ink:var(--dsw-alias-label-primary,#00232c);--dsh-pe-bg:var(--dsw-alias-bg-layer-1,#e7f0f2);--dsh-pe-hover:var(--dsw-alias-bg-layer-2,#d8e9ed);--dsh-pe-tip:var(--dsw-alias-label-secondary,#405a61)}
 .dsh-pe-trigger{appearance:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:999px;background:var(--dsh-pe-bg);color:var(--dsh-pe-ink);cursor:pointer;transition:background .15s ease,transform .15s ease}
 .dsh-pe-trigger:hover:not(:disabled){background:var(--dsh-pe-hover)}
 .dsh-pe-trigger:active:not(:disabled){transform:scale(.94)}
 .dsh-pe-trigger:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-pe-trigger:disabled{opacity:.42;cursor:not-allowed}
-.dsh-pe-trigger[data-state='error']{--dsh-pe-bg:#fdecec;--dsh-pe-hover:#fbdad9;--dsh-pe-ink:#b42318}
+.dsh-pe-trigger[data-state='error']{--dsh-pe-bg:var(--dsw-alias-bg-layer-1,#fdecec);--dsh-pe-hover:var(--dsw-alias-bg-layer-2,#fbdad9);--dsh-pe-ink:var(--dsw-alias-state-error-primary,#b42318)}
 .dsh-pe-icon{display:block;width:18px;height:18px;pointer-events:none}
 .dsh-pe-spin{animation:dsh-pe-rotate .9s linear infinite}
 @keyframes dsh-pe-rotate{to{transform:rotate(360deg)}}
@@ -143,7 +145,7 @@ export function createView(React, dependencies) {
 
     let disabledReason = null;
     if (!dependencies.available || !dependencies.remote) disabledReason = t('serviceUnavailable');
-    else if (draft.length > 20000) disabledReason = t('draftTooLong');
+    else if (draft.length > LIMITS.draftMax) disabledReason = t('draftTooLong');
     else if (removed || openState !== 'open') disabledReason = t('sessionUnavailable');
     else if (running && phase !== 'loading') disabledReason = t('sessionBusy');
     else if (input.phase && input.phase !== 'plain') disabledReason = t('inputLocked');
@@ -204,7 +206,7 @@ export function createView(React, dependencies) {
     const disabled = phase === 'loading' ? false : hasOriginal ? !canRestore : !canStart;
     const action = h('button', {
       type: 'button', className: 'dsh-pe-trigger', 'data-state': stateName,
-      'aria-label': accessibleLabel, 'aria-description': stateName,
+      'aria-label': accessibleLabel,
       'aria-busy': phase === 'loading' ? 'true' : undefined, disabled,
       onClick: () => {
         if (phase === 'loading') controller.cancel();

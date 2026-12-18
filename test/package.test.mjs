@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createClientContribution, createCodecs } from '../lib/wire.js';
+import { LIMITS, createClientContribution, createCodecs } from '../lib/wire.js';
+import { buildArtifact } from '../scripts/build.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
@@ -145,7 +146,28 @@ test('browser artifact uses an icon-only trigger with tooltip and no legacy text
     assert.equal(source.includes(obsolete), false, `obsolete style ${obsolete} remains`);
   }
   assert.match(source, /aria-label/);
-  assert.match(source, /aria-description/);
+  assert.doesNotMatch(source, /aria-description/);
   assert.match(source, /role: 'tooltip'/);
   assert.match(source, /M12 3c\.8 5\.3/);
+});
+
+test('shared limits stay centralized in the source files', () => {
+  for (const relative of ['client/controller.js', 'client/view.js', 'lib/enhance.js']) {
+    const source = read(relative);
+    assert.doesNotMatch(source, /\b20000\b|\b2048\b|\b8192\b/);
+  }
+  assert.equal(LIMITS.draftMax, 20000);
+  assert.equal(LIMITS.maxTokens.default, 2048);
+  assert.equal(LIMITS.maxTokens.max, 8192);
+});
+
+test('zh and en dictionaries expose identical key sets', async () => {
+  const view = await import(pathToFileURL(path.join(root, 'client/view.js')).href);
+  const zhKeys = Object.keys(view.zh).sort();
+  const enKeys = Object.keys(view.en).sort();
+  assert.deepEqual(zhKeys, enKeys);
+});
+
+test('committed client.js matches the current source build', () => {
+  assert.equal(read('client.js'), buildArtifact(), 'client.js is stale; run node scripts/build.mjs');
 });

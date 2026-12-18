@@ -89,10 +89,30 @@ test('a non-live agent or aborted caller is rejected before dispatch', async () 
 });
 
 test('busy maintenance lock rejects enhancement without dispatching', async () => {
-  const busy = Object.assign(new Error('Agent maintenance is busy'), { code: 'AGENT_BUSY' });
-  const result = harness({ maintenanceError: busy });
-  await assert.rejects(result.enhancer.enhance(result.agent, 'Draft'), { code: 'AGENT_BUSY' });
+  const result = harness({ maintenanceError: new Error('secret maintenance detail') });
+  await assert.rejects(result.enhancer.enhance(result.agent, 'Draft'), error => {
+    assert.equal(error.code, 'AGENT_BUSY');
+    assert.equal(error.message, 'The session is busy');
+    assert.equal(error.message.includes('secret maintenance detail'), false);
+    return true;
+  });
   assert.equal(result.calls.dispatched.length, 0);
+});
+
+test('a maintenance rejection after entering the callback is a sanitized provider error', async () => {
+  const result = harness({
+    runMaintenance: async (_agent, operation) => {
+      await operation();
+      throw new Error('secret maintenance completion detail');
+    },
+  });
+  await assert.rejects(result.enhancer.enhance(result.agent, 'Draft'), error => {
+    assert.equal(error.code, 'PROVIDER_ERROR');
+    assert.equal(error.message, 'The model request failed');
+    assert.equal(error.message.includes('secret maintenance completion detail'), false);
+    return true;
+  });
+  assert.equal(result.calls.dispatched.length, 1);
 });
 
 test('success sends one exact request using the selected session model and DSH content blocks', async () => {

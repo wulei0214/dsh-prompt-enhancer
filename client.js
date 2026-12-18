@@ -6,6 +6,11 @@ window.__ModuleLoader__.load({
 const PACKAGE_NAME = '@local/dsh-prompt-enhancer';
 const NAMESPACE = 'promptEnhancer';
 const SESSION_ID_TYPE = '@deepseek-ai/dsh-session/types#SessionId';
+const LIMITS = Object.freeze({
+  draftMax: 20000,
+  maxTokens: Object.freeze({ min: 256, max: 8192, default: 2048 }),
+  preferenceMax: 1000,
+});
 
 function objectParser(fields) {
   return {
@@ -47,7 +52,7 @@ function createCodecs() {
     description,
     create: () => schema,
   });
-  const text = strict('string', stringParser(1, 20000), 'Current draft text only.');
+  const text = strict('string', stringParser(1, LIMITS.draftMax), 'Current draft text only.');
   const result = strict('@local/dsh-prompt-enhancer/types#EnhancementResult', objectParser({
     text: stringParser(1, Number.MAX_SAFE_INTEGER),
     provider: stringParser(1, 512),
@@ -104,6 +109,7 @@ function createClientContribution(codecs) {
   return { package: PACKAGE_NAME, descriptors: host.invocations };
 }
 
+
 function validResult(value) {
   return Boolean(value && typeof value === 'object' && typeof value.text === 'string'
     && typeof value.provider === 'string' && typeof value.model === 'string'
@@ -112,11 +118,17 @@ function validResult(value) {
 
 function draftOf(value) {
   if (!value || typeof value !== 'object') return null;
-  const text = typeof value.text === 'string'
-    ? value.text
-    : typeof value.draft === 'string' ? value.draft : null;
-  if (text === null || !('revision' in value)) return null;
-  return { text, revision: value.revision };
+  if (typeof value.text !== 'string') return null;
+  return { text: value.text, revision: value.revision };
+}
+
+function normalizeDraftText(text) {
+  return text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+    .split('\n').map(line => line.replace(/[ \t]+$/u, '')).join('\n');
+}
+
+function isEnhancedDraftIntact(currentText, appliedText) {
+  return normalizeDraftText(currentText) === normalizeDraftText(appliedText);
 }
 
 function errorOf(error) {
@@ -133,7 +145,6 @@ function errorOf(error) {
 function createController({
   sessionId,
   enhance,
-  copy,
   getDraft,
   setDraft,
   createAbort = () => new AbortController(),
@@ -149,17 +160,14 @@ function createController({
   let disposed = false;
   let active;
   let requestSeq = 0;
-  let copySeq = 0;
   let emptyCloseTimer = null;
-  let currentSessionId = sessionId;
   let state = Object.freeze({
     phase: 'idle',
-    requestModel: null,
     result: null,
-    text: '',
     originalDraft: null,
+    appliedText: null,
+    requestText: null,
     error: null,
-    copyStatus: 'idle',
   });
 
   const getSnapshot = () => state;
@@ -178,25 +186,22 @@ function createController({
     if (disposed || state.phase === 'loading' || active) return false;
     const requestId = ++requestSeq;
     const controller = createAbort();
-    const base = {
-      requestModel: null,
-      result: null, text: '', error: null, copyStatus: 'idle',
-    };
+    const base = { result: null, error: null, requestText: text };
     if (typeof text !== 'string' || !text.trim()) {
       set({ ...base, phase: 'error', error: { code: 'EMPTY_INPUT', message: '' } });
       return false;
     }
-    if (text.length > 20000) {
+    if (text.length > LIMITS.draftMax) {
       set({ ...base, phase: 'error', error: { code: 'INPUT_TOO_LONG', message: '' } });
       return false;
     }
 
-    active = { requestId, controller, sessionId: currentSessionId };
+    active = { requestId, controller, sessionId };
     set({ ...base, phase: 'loading' });
     let response;
     try {
       // Host 在维护锁内读取当前会话模型；客户端不缓存或指定模型路由。
-      response = await enhance(currentSessionId, text, controller.signal);
+      response = await enhance(sessionId, text, controller.signal);
     } catch {
       response = { ok: false, error: { code: 'REQUEST_FAILED', message: '' } };
     }
@@ -206,9 +211,7 @@ function createController({
       set({
         phase: 'success',
         result: Object.freeze({ ...response.value }),
-        text: response.value.text,
-        requestModel: { provider: response.value.provider, model: response.value.model },
-        copyStatus: 'idle', error: null,
+        error: null,
       });
       return true;
     }
@@ -218,10 +221,10 @@ function createController({
     }
     const error = errorOf(response?.error);
     if (error.code === 'gateway/cancelled' || error.code === 'CANCELLED') {
-      set({ phase: 'cancelled', result: null, text: '', error: null });
+      set({ phase: 'cancelled', result: null, error: null, originalDraft: null, appliedText: null });
       return false;
     }
-    set({ phase: 'error', result: null, text: '', error });
+    set({ phase: 'error', result: null, error });
     return false;
   }
 
@@ -231,7 +234,7 @@ function createController({
     active = undefined;
     cancelled.controller.abort();
     ++requestSeq;
-    set({ phase: 'cancelled', result: null, text: '', error: null, copyStatus: 'idle' });
+    set({ phase: 'cancelled', result: null, error: null, originalDraft: null, appliedText: null });
   }
 
   function cancelEmptyClose() {
@@ -247,6 +250,9 @@ function createController({
     if (disposed) return;
     if (typeof text === 'string' && text.trim()) {
       cancelEmptyClose();
+      if (state.originalDraft && state.appliedText && !isEnhancedDraftIntact(text, state.appliedText)) {
+        set({ phase: 'idle', result: null, originalDraft: null, appliedText: null, error: null });
+      }
       return;
     }
     if (emptyCloseTimer !== null) return;
@@ -271,10 +277,9 @@ function createController({
       active = undefined;
       ++requestSeq;
     }
-    ++copySeq;
     set({
-      phase: 'idle', requestModel: null, result: null, text: '', originalDraft: null,
-      error: null, copyStatus: 'idle',
+      phase: 'idle', result: null, originalDraft: null, appliedText: null, requestText: null,
+      error: null,
     });
   }
 
@@ -286,8 +291,9 @@ function createController({
     } catch {
       current = null;
     }
-    if (!current || current.revision !== expectedDraftRev) {
-      set({ phase: 'error', result: null, text: '', error: { code: 'DRAFT_CHANGED', message: '' } });
+    if (!current || current.text !== state.requestText
+        || (expectedDraftRev !== undefined && current.revision !== expectedDraftRev)) {
+      set({ phase: 'error', result: null, error: { code: 'DRAFT_CHANGED', message: '' } });
       return false;
     }
 
@@ -295,17 +301,27 @@ function createController({
     try {
       await setDraft(enhanced);
     } catch {
-      set({ phase: 'error', result: null, text: '', error: { code: 'DRAFT_WRITE_FAILED', message: '' } });
+      set({ phase: 'error', result: null, error: { code: 'DRAFT_WRITE_FAILED', message: '' } });
       return false;
     }
     if (disposed) return false;
-    set({ originalDraft: Object.freeze(current), text: enhanced, error: null });
+    set({ originalDraft: Object.freeze(current), appliedText: enhanced, error: null });
     return true;
   }
 
   async function restoreOriginal() {
     if (disposed || !state.originalDraft) return false;
     const original = state.originalDraft;
+    let current;
+    try {
+      current = draftOf(getDraft());
+    } catch {
+      current = null;
+    }
+    if (!current || !state.appliedText || !isEnhancedDraftIntact(current.text, state.appliedText)) {
+      set({ phase: 'idle', result: null, originalDraft: null, appliedText: null, error: null });
+      return false;
+    }
     try {
       await setDraft(original.text);
     } catch {
@@ -314,34 +330,9 @@ function createController({
     }
     if (disposed) return false;
     set({
-      phase: 'idle', requestModel: null, result: null, text: '', originalDraft: null,
-      error: null, copyStatus: 'idle',
+      phase: 'idle', result: null, originalDraft: null, appliedText: null, requestText: null,
+      error: null,
     });
-    return true;
-  }
-
-  function setText(text) {
-    if (state.phase !== 'success' || typeof text !== 'string') return;
-    ++copySeq;
-    set({ text, copyStatus: 'idle' });
-  }
-
-  async function copyResult() {
-    if (state.phase !== 'success' || !state.text) return false;
-    if (typeof copy !== 'function') {
-      set({ copyStatus: 'error' });
-      return false;
-    }
-    const seq = ++copySeq;
-    const text = state.text;
-    try {
-      await copy(text);
-    } catch {
-      if (!disposed && seq === copySeq) set({ copyStatus: 'error' });
-      return false;
-    }
-    if (disposed || seq !== copySeq || state.text !== text) return false;
-    set({ copyStatus: 'copied' });
     return true;
   }
 
@@ -352,17 +343,17 @@ function createController({
     active = undefined;
     current?.controller.abort();
     ++requestSeq;
-    ++copySeq;
     cancelEmptyClose();
     listeners.clear();
   }
 
   return {
-    get sessionId() { return currentSessionId; },
-    getSnapshot, subscribe, start, cancel, close, noteDraft, setText, copyResult,
+    get sessionId() { return sessionId; },
+    getSnapshot, subscribe, start, cancel, close, noteDraft,
     applyResult, restoreOriginal, dispose,
   };
 }
+
 
 const NS = 'promptEnhancer';
 const zh = {
@@ -372,15 +363,14 @@ const zh = {
   cancel: '取消',
   restoreOriginal: '恢复原文',
   emptyDraft: '请先输入草稿。',
-  retry: '重试',
   sessionBusy: '会话正在运行，请稍候。',
   inputLocked: '当前输入已锁定。',
   sessionUnavailable: '当前会话不可用。',
   serviceUnavailable: '增强服务不可用。',
-  draftTooLong: '草稿超过 20,000 字符上限。',
+  draftTooLong: `草稿超过 ${LIMITS.draftMax.toLocaleString('en-US')} 字符上限。`,
   error_MODEL_NOT_SELECTED: '当前会话还没有选择模型，请先在输入框选择模型。',
   error_EMPTY_INPUT: '请先输入草稿。',
-  error_INPUT_TOO_LONG: '草稿超过 20,000 字符上限，未发送。',
+  error_INPUT_TOO_LONG: `草稿超过 ${LIMITS.draftMax.toLocaleString('en-US')} 字符上限，未发送。`,
   error_SERVICE_UNAVAILABLE: '增强服务不可用。',
   error_AGENT_BUSY: '会话正在运行，当前请求未发送；请等待后再试。',
   error_AGENT_NOT_LIVE: '目标会话已不可用，请切换会话后重试。',
@@ -407,15 +397,14 @@ const en = {
   cancel: 'Cancel',
   restoreOriginal: 'Restore original',
   emptyDraft: 'Enter a draft first.',
-  retry: 'Retry',
   sessionBusy: 'The session is running. Please wait.',
   inputLocked: 'The current input is locked.',
   sessionUnavailable: 'This session is unavailable.',
   serviceUnavailable: 'Enhancement service unavailable.',
-  draftTooLong: 'The draft exceeds 20,000 characters.',
+  draftTooLong: `The draft exceeds ${LIMITS.draftMax.toLocaleString('en-US')} characters.`,
   error_MODEL_NOT_SELECTED: 'No model is selected for this session. Choose one in the input bar first.',
   error_EMPTY_INPUT: 'Enter a draft first.',
-  error_INPUT_TOO_LONG: 'The draft exceeds 20,000 characters and was not sent.',
+  error_INPUT_TOO_LONG: `The draft exceeds ${LIMITS.draftMax.toLocaleString('en-US')} characters and was not sent.`,
   error_SERVICE_UNAVAILABLE: 'Enhancement service unavailable.',
   error_AGENT_BUSY: 'The session is busy and the request was not sent. Try again when it is idle.',
   error_AGENT_NOT_LIVE: 'The target session is no longer available. Switch sessions and try again.',
@@ -427,6 +416,8 @@ const en = {
   error_PROVIDER_CONFIG: 'The selected session model rejected the request. Switch models or check that route configuration.',
   error_RESPONSE_TRUNCATED: 'The output reached its length limit. The incomplete result was not used to replace the draft.',
   error_INVALID_RESPONSE: 'The response format was invalid. Try again.',
+  error_DRAFT_CHANGED: 'The draft changed while enhancing, so your new text was not overwritten. Try again.',
+  error_DRAFT_WRITE_FAILED: 'Could not update the input box. Try again.',
   error_CANCELLED: 'The request was cancelled.',
   error_PLUGIN_DISPOSED: 'The enhancement plugin is unloading or unavailable.',
   error_gateway_cancelled: 'The request was cancelled.',
@@ -434,13 +425,13 @@ const en = {
 };
 
 const CSS = `
-.dsh-pe-entry{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;--dsh-pe-ink:#00232c;--dsh-pe-bg:#e7f0f2;--dsh-pe-hover:#d8e9ed;--dsh-pe-tip:#405a61}
+.dsh-pe-entry{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;--dsh-pe-ink:var(--dsw-alias-label-primary,#00232c);--dsh-pe-bg:var(--dsw-alias-bg-layer-1,#e7f0f2);--dsh-pe-hover:var(--dsw-alias-bg-layer-2,#d8e9ed);--dsh-pe-tip:var(--dsw-alias-label-secondary,#405a61)}
 .dsh-pe-trigger{appearance:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:999px;background:var(--dsh-pe-bg);color:var(--dsh-pe-ink);cursor:pointer;transition:background .15s ease,transform .15s ease}
 .dsh-pe-trigger:hover:not(:disabled){background:var(--dsh-pe-hover)}
 .dsh-pe-trigger:active:not(:disabled){transform:scale(.94)}
 .dsh-pe-trigger:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-pe-trigger:disabled{opacity:.42;cursor:not-allowed}
-.dsh-pe-trigger[data-state='error']{--dsh-pe-bg:#fdecec;--dsh-pe-hover:#fbdad9;--dsh-pe-ink:#b42318}
+.dsh-pe-trigger[data-state='error']{--dsh-pe-bg:var(--dsw-alias-bg-layer-1,#fdecec);--dsh-pe-hover:var(--dsw-alias-bg-layer-2,#fbdad9);--dsh-pe-ink:var(--dsw-alias-state-error-primary,#b42318)}
 .dsh-pe-icon{display:block;width:18px;height:18px;pointer-events:none}
 .dsh-pe-spin{animation:dsh-pe-rotate .9s linear infinite}
 @keyframes dsh-pe-rotate{to{transform:rotate(360deg)}}
@@ -509,7 +500,7 @@ function createView(React, dependencies) {
 
     let disabledReason = null;
     if (!dependencies.available || !dependencies.remote) disabledReason = t('serviceUnavailable');
-    else if (draft.length > 20000) disabledReason = t('draftTooLong');
+    else if (draft.length > LIMITS.draftMax) disabledReason = t('draftTooLong');
     else if (removed || openState !== 'open') disabledReason = t('sessionUnavailable');
     else if (running && phase !== 'loading') disabledReason = t('sessionBusy');
     else if (input.phase && input.phase !== 'plain') disabledReason = t('inputLocked');
@@ -570,7 +561,7 @@ function createView(React, dependencies) {
     const disabled = phase === 'loading' ? false : hasOriginal ? !canRestore : !canStart;
     const action = h('button', {
       type: 'button', className: 'dsh-pe-trigger', 'data-state': stateName,
-      'aria-label': accessibleLabel, 'aria-description': stateName,
+      'aria-label': accessibleLabel,
       'aria-busy': phase === 'loading' ? 'true' : undefined, disabled,
       onClick: () => {
         if (phase === 'loading') controller.cancel();

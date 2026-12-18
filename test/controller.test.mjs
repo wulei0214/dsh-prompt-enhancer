@@ -15,13 +15,12 @@ function deferred() {
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
-function fixture({ enhance, copy, getDraft, setDraft } = {}) {
-  const calls = { enhance: [], copy: [], draft: [], writes: [] };
+function fixture({ enhance, getDraft, setDraft } = {}) {
+  const calls = { enhance: [], draft: [], writes: [] };
   let draft = { text: 'Current draft', revision: 1 };
   const controller = createController({
     sessionId: 'session-1',
     enhance: enhance ?? (async (...args) => { calls.enhance.push(args); return success; }),
-    copy: copy ?? (async text => { calls.copy.push(text); }),
     getDraft: getDraft ?? (() => { calls.draft.push({ ...draft }); return { ...draft }; }),
     setDraft: setDraft ?? (text => { calls.writes.push(text); draft = { text, revision: draft.revision + 1 }; }),
   });
@@ -96,26 +95,6 @@ test('a response from an earlier session is never published after controller rep
   assert.equal(next.calls.enhance.length, 0);
 });
 
-test('copy uses the users edited text after success', async () => {
-  const { controller, calls } = fixture();
-  await controller.start('Draft');
-  controller.setText('Edited by user');
-  assert.equal(await controller.copyResult(), true);
-  assert.deepEqual(calls.copy, ['Edited by user']);
-  assert.equal(controller.getSnapshot().copyStatus, 'copied');
-  assert.equal(controller.getSnapshot().result.text, 'Enhanced text');
-});
-
-test('clipboard failure keeps the editable text and reports the failure', async () => {
-  const { controller } = fixture({ copy: async () => { throw new Error('denied'); } });
-  await controller.start('Draft');
-  controller.setText('Keep this');
-  assert.equal(await controller.copyResult(), false);
-  assert.equal(controller.getSnapshot().text, 'Keep this');
-  assert.equal(controller.getSnapshot().phase, 'success');
-  assert.equal(controller.getSnapshot().copyStatus, 'error');
-});
-
 test('client sends only session, draft and cancellation signal so the host can read the current model', async () => {
   const { controller, calls } = fixture();
   assert.equal('refreshConfig' in controller, false);
@@ -125,7 +104,6 @@ test('client sends only session, draft and cancellation signal so the host can r
   assert.equal(calls.enhance[0][0], 'session-1');
   assert.equal(calls.enhance[0][1], 'Draft');
   assert.ok(calls.enhance[0][2] instanceof AbortSignal);
-  assert.deepEqual(controller.getSnapshot().requestModel, { provider: 'free-route', model: 'text-model:free' });
 });
 
 test('host model errors are retained and retry succeeds after the session model becomes available', async () => {
@@ -181,11 +159,37 @@ test('successful enhancement replaces the unchanged draft and can restore the or
   });
   assert.equal(fixtureState.draft.text, 'Enhanced text');
 
-  fixtureState.draft = { text: 'User edited enhanced text', revision: 3 };
+  fixtureState.draft = { text: 'Enhanced text', revision: 2 };
   assert.equal(await controller.restoreOriginal(), true);
   assert.deepEqual(calls.writes, ['Enhanced text', 'Current draft']);
   assert.equal(controller.getSnapshot().originalDraft, null);
   assert.equal(fixtureState.draft.text, 'Current draft');
+});
+
+test('same revision with changed text prevents replacement', async () => {
+  const fixtureState = fixture();
+  const { controller, calls } = fixtureState;
+  assert.equal(await controller.start('Current draft'), true);
+  fixtureState.draft = { text: 'Edited while waiting', revision: 1 };
+
+  assert.equal(await controller.applyResult(1), false);
+  assert.deepEqual(calls.writes, []);
+  assert.equal(controller.getSnapshot().error.code, 'DRAFT_CHANGED');
+  assert.equal(fixtureState.draft.text, 'Edited while waiting');
+});
+
+test('missing revisions still use the sent text to protect a changed draft', async () => {
+  const fixtureState = fixture({
+    getDraft: () => ({ text: fixtureState.draft.text }),
+  });
+  const { controller, calls } = fixtureState;
+  fixtureState.draft = { text: 'Current draft' };
+  assert.equal(await controller.start('Current draft'), true);
+  fixtureState.draft = { text: 'Edited while waiting' };
+
+  assert.equal(await controller.applyResult(undefined), false);
+  assert.deepEqual(calls.writes, []);
+  assert.equal(controller.getSnapshot().error.code, 'DRAFT_CHANGED');
 });
 
 test('clearing the draft closes the old restore state before a new draft is entered', async () => {
@@ -223,6 +227,36 @@ test('a transient empty draft during an edit does not clear the restore state', 
   assert.equal(await controller.restoreOriginal(), true);
   assert.equal(fixtureState.draft.text, 'Current draft');
   assert.deepEqual(calls.writes, ['Enhanced text', 'Current draft']);
+});
+
+test('editing an applied result clears restore state and preserves the users edit', async () => {
+  const fixtureState = fixture();
+  const { controller, calls } = fixtureState;
+  assert.equal(await controller.start('Current draft'), true);
+  assert.equal(await controller.applyResult(1), true);
+
+  fixtureState.draft = { text: 'User edited enhanced text', revision: 2 };
+  controller.noteDraft('User edited enhanced text');
+  await new Promise(resolve => setTimeout(resolve, 180));
+
+  assert.equal(controller.getSnapshot().phase, 'idle');
+  assert.equal(controller.getSnapshot().originalDraft, null);
+  assert.equal(await controller.restoreOriginal(), false);
+  assert.deepEqual(calls.writes, ['Enhanced text']);
+  assert.equal(fixtureState.draft.text, 'User edited enhanced text');
+});
+
+test('restore rechecks the applied text before writing the original draft', async () => {
+  const fixtureState = fixture();
+  const { controller, calls } = fixtureState;
+  assert.equal(await controller.start('Current draft'), true);
+  assert.equal(await controller.applyResult(1), true);
+  fixtureState.draft = { text: 'User edited before restore', revision: 2 };
+
+  assert.equal(await controller.restoreOriginal(), false);
+  assert.deepEqual(calls.writes, ['Enhanced text']);
+  assert.equal(controller.getSnapshot().phase, 'idle');
+  assert.equal(controller.getSnapshot().originalDraft, null);
 });
 
 test('a sustained empty draft clears the restore state after the debounce', async () => {

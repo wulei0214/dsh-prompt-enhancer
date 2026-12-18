@@ -5,17 +5,19 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const stripExports = source => source.replace(/^export /gm, '');
+const stripImports = source => source.replace(/^import .* from ['"].*['"];?\r?\n/gm, '');
 
 // 浏览器产物保持自包含：DSH 的 ModuleLoader 提供 React，
 // 插件逻辑均为普通 JavaScript 并由本仓库离线测试覆盖，不引入第三方打包器。
-const artifact = `window.__ModuleLoader__.load({
+export function buildArtifact() {
+  return `window.__ModuleLoader__.load({
   id: '@local/dsh-prompt-enhancer',
   factory(require) {
     'use strict';
     const React = require('react');
-${stripExports(read('lib/wire.js'))}
-${stripExports(read('client/controller.js'))}
-${stripExports(read('client/view.js'))}
+${stripExports(stripImports(read('lib/wire.js')))}
+${stripExports(stripImports(read('client/controller.js')))}
+${stripExports(stripImports(read('client/view.js')))}
     return {
       inject: ['slots', 'locale', 'remote'],
       async apply(ctx) {
@@ -42,7 +44,12 @@ ${stripExports(read('client/view.js'))}
   },
 });
 `;
+}
 
-const target = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'client.js');
-fs.writeFileSync(target, artifact, 'utf8');
-process.stdout.write(`built ${target} (${Buffer.byteLength(artifact)} bytes)\n`);
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntry) {
+  const artifact = buildArtifact();
+  const target = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'client.js');
+  fs.writeFileSync(target, artifact, 'utf8');
+  process.stdout.write(`built ${target} (${Buffer.byteLength(artifact)} bytes)\n`);
+}

@@ -1,3 +1,5 @@
+import { LIMITS } from '../lib/wire.js';
+
 function validResult(value) {
   return Boolean(value && typeof value === 'object' && typeof value.text === 'string'
     && typeof value.provider === 'string' && typeof value.model === 'string'
@@ -6,11 +8,17 @@ function validResult(value) {
 
 function draftOf(value) {
   if (!value || typeof value !== 'object') return null;
-  const text = typeof value.text === 'string'
-    ? value.text
-    : typeof value.draft === 'string' ? value.draft : null;
-  if (text === null || !('revision' in value)) return null;
-  return { text, revision: value.revision };
+  if (typeof value.text !== 'string') return null;
+  return { text: value.text, revision: value.revision };
+}
+
+function normalizeDraftText(text) {
+  return text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+    .split('\n').map(line => line.replace(/[ \t]+$/u, '')).join('\n');
+}
+
+function isEnhancedDraftIntact(currentText, appliedText) {
+  return normalizeDraftText(currentText) === normalizeDraftText(appliedText);
 }
 
 function errorOf(error) {
@@ -27,7 +35,6 @@ function errorOf(error) {
 export function createController({
   sessionId,
   enhance,
-  copy,
   getDraft,
   setDraft,
   createAbort = () => new AbortController(),
@@ -43,17 +50,14 @@ export function createController({
   let disposed = false;
   let active;
   let requestSeq = 0;
-  let copySeq = 0;
   let emptyCloseTimer = null;
-  let currentSessionId = sessionId;
   let state = Object.freeze({
     phase: 'idle',
-    requestModel: null,
     result: null,
-    text: '',
     originalDraft: null,
+    appliedText: null,
+    requestText: null,
     error: null,
-    copyStatus: 'idle',
   });
 
   const getSnapshot = () => state;
@@ -72,25 +76,22 @@ export function createController({
     if (disposed || state.phase === 'loading' || active) return false;
     const requestId = ++requestSeq;
     const controller = createAbort();
-    const base = {
-      requestModel: null,
-      result: null, text: '', error: null, copyStatus: 'idle',
-    };
+    const base = { result: null, error: null, requestText: text };
     if (typeof text !== 'string' || !text.trim()) {
       set({ ...base, phase: 'error', error: { code: 'EMPTY_INPUT', message: '' } });
       return false;
     }
-    if (text.length > 20000) {
+    if (text.length > LIMITS.draftMax) {
       set({ ...base, phase: 'error', error: { code: 'INPUT_TOO_LONG', message: '' } });
       return false;
     }
 
-    active = { requestId, controller, sessionId: currentSessionId };
+    active = { requestId, controller, sessionId };
     set({ ...base, phase: 'loading' });
     let response;
     try {
       // Host 在维护锁内读取当前会话模型；客户端不缓存或指定模型路由。
-      response = await enhance(currentSessionId, text, controller.signal);
+      response = await enhance(sessionId, text, controller.signal);
     } catch {
       response = { ok: false, error: { code: 'REQUEST_FAILED', message: '' } };
     }
@@ -100,9 +101,7 @@ export function createController({
       set({
         phase: 'success',
         result: Object.freeze({ ...response.value }),
-        text: response.value.text,
-        requestModel: { provider: response.value.provider, model: response.value.model },
-        copyStatus: 'idle', error: null,
+        error: null,
       });
       return true;
     }
@@ -112,10 +111,10 @@ export function createController({
     }
     const error = errorOf(response?.error);
     if (error.code === 'gateway/cancelled' || error.code === 'CANCELLED') {
-      set({ phase: 'cancelled', result: null, text: '', error: null });
+      set({ phase: 'cancelled', result: null, error: null, originalDraft: null, appliedText: null });
       return false;
     }
-    set({ phase: 'error', result: null, text: '', error });
+    set({ phase: 'error', result: null, error });
     return false;
   }
 
@@ -125,7 +124,7 @@ export function createController({
     active = undefined;
     cancelled.controller.abort();
     ++requestSeq;
-    set({ phase: 'cancelled', result: null, text: '', error: null, copyStatus: 'idle' });
+    set({ phase: 'cancelled', result: null, error: null, originalDraft: null, appliedText: null });
   }
 
   function cancelEmptyClose() {
@@ -141,6 +140,9 @@ export function createController({
     if (disposed) return;
     if (typeof text === 'string' && text.trim()) {
       cancelEmptyClose();
+      if (state.originalDraft && state.appliedText && !isEnhancedDraftIntact(text, state.appliedText)) {
+        set({ phase: 'idle', result: null, originalDraft: null, appliedText: null, error: null });
+      }
       return;
     }
     if (emptyCloseTimer !== null) return;
@@ -165,10 +167,9 @@ export function createController({
       active = undefined;
       ++requestSeq;
     }
-    ++copySeq;
     set({
-      phase: 'idle', requestModel: null, result: null, text: '', originalDraft: null,
-      error: null, copyStatus: 'idle',
+      phase: 'idle', result: null, originalDraft: null, appliedText: null, requestText: null,
+      error: null,
     });
   }
 
@@ -180,8 +181,9 @@ export function createController({
     } catch {
       current = null;
     }
-    if (!current || current.revision !== expectedDraftRev) {
-      set({ phase: 'error', result: null, text: '', error: { code: 'DRAFT_CHANGED', message: '' } });
+    if (!current || current.text !== state.requestText
+        || (expectedDraftRev !== undefined && current.revision !== expectedDraftRev)) {
+      set({ phase: 'error', result: null, error: { code: 'DRAFT_CHANGED', message: '' } });
       return false;
     }
 
@@ -189,17 +191,27 @@ export function createController({
     try {
       await setDraft(enhanced);
     } catch {
-      set({ phase: 'error', result: null, text: '', error: { code: 'DRAFT_WRITE_FAILED', message: '' } });
+      set({ phase: 'error', result: null, error: { code: 'DRAFT_WRITE_FAILED', message: '' } });
       return false;
     }
     if (disposed) return false;
-    set({ originalDraft: Object.freeze(current), text: enhanced, error: null });
+    set({ originalDraft: Object.freeze(current), appliedText: enhanced, error: null });
     return true;
   }
 
   async function restoreOriginal() {
     if (disposed || !state.originalDraft) return false;
     const original = state.originalDraft;
+    let current;
+    try {
+      current = draftOf(getDraft());
+    } catch {
+      current = null;
+    }
+    if (!current || !state.appliedText || !isEnhancedDraftIntact(current.text, state.appliedText)) {
+      set({ phase: 'idle', result: null, originalDraft: null, appliedText: null, error: null });
+      return false;
+    }
     try {
       await setDraft(original.text);
     } catch {
@@ -208,34 +220,9 @@ export function createController({
     }
     if (disposed) return false;
     set({
-      phase: 'idle', requestModel: null, result: null, text: '', originalDraft: null,
-      error: null, copyStatus: 'idle',
+      phase: 'idle', result: null, originalDraft: null, appliedText: null, requestText: null,
+      error: null,
     });
-    return true;
-  }
-
-  function setText(text) {
-    if (state.phase !== 'success' || typeof text !== 'string') return;
-    ++copySeq;
-    set({ text, copyStatus: 'idle' });
-  }
-
-  async function copyResult() {
-    if (state.phase !== 'success' || !state.text) return false;
-    if (typeof copy !== 'function') {
-      set({ copyStatus: 'error' });
-      return false;
-    }
-    const seq = ++copySeq;
-    const text = state.text;
-    try {
-      await copy(text);
-    } catch {
-      if (!disposed && seq === copySeq) set({ copyStatus: 'error' });
-      return false;
-    }
-    if (disposed || seq !== copySeq || state.text !== text) return false;
-    set({ copyStatus: 'copied' });
     return true;
   }
 
@@ -246,14 +233,13 @@ export function createController({
     active = undefined;
     current?.controller.abort();
     ++requestSeq;
-    ++copySeq;
     cancelEmptyClose();
     listeners.clear();
   }
 
   return {
-    get sessionId() { return currentSessionId; },
-    getSnapshot, subscribe, start, cancel, close, noteDraft, setText, copyResult,
+    get sessionId() { return sessionId; },
+    getSnapshot, subscribe, start, cancel, close, noteDraft,
     applyResult, restoreOriginal, dispose,
   };
 }
