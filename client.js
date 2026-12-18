@@ -40,15 +40,6 @@ function booleanParser() {
   };
 }
 
-function integerParser() {
-  return {
-    parse(value) {
-      if (!Number.isInteger(value) || value < 0) throw new TypeError('Expected a non-negative integer');
-      return value;
-    },
-  };
-}
-
 function createCodecs() {
   const strict = (typeSymbol, schema, description) => ({
     mode: 'strict',
@@ -57,15 +48,6 @@ function createCodecs() {
     create: () => schema,
   });
   const text = strict('string', stringParser(1, 20000), 'Current draft text only.');
-  const revision = strict('string', stringParser(1, 128), 'Displayed configuration revision.');
-  const config = strict('@local/dsh-prompt-enhancer/types#EnhancerConfig', objectParser({
-    provider: stringParser(0, 512),
-    model: stringParser(0, 1024),
-    revision: stringParser(1, 128),
-    ready: booleanParser(),
-    confirmedFree: booleanParser(),
-    maxTokens: integerParser(),
-  }), 'Current prompt enhancer route and readiness.');
   const result = strict('@local/dsh-prompt-enhancer/types#EnhancementResult', objectParser({
     text: stringParser(1, Number.MAX_SAFE_INTEGER),
     provider: stringParser(1, 512),
@@ -75,14 +57,12 @@ function createCodecs() {
   return {
     agentId: strict(SESSION_ID_TYPE, stringParser(1, 512), 'Live Session Agent identity.'),
     text,
-    revision,
-    config,
     result,
   };
 }
 
 function createContribution(codecs) {
-  for (const name of ['agentId', 'text', 'revision', 'config', 'result']) {
+  for (const name of ['agentId', 'text', 'result']) {
     if (codecs?.[name]?.mode !== 'strict' || typeof codecs[name].create !== 'function'
         || typeof codecs[name].typeSymbol !== 'string') {
       throw new TypeError(`Missing strict Typert codec: ${name}`);
@@ -90,16 +70,6 @@ function createContribution(codecs) {
   }
 
   const invocations = [
-    {
-      id: `${PACKAGE_NAME}#${NAMESPACE}/getConfig`,
-      service: NAMESPACE,
-      namespace: NAMESPACE,
-      method: 'getConfig',
-      invocation: { kind: 'direct' },
-      parameters: [],
-      result: codecs.config,
-      description: 'Read the configured prompt enhancement route and readiness.',
-    },
     {
       id: `${PACKAGE_NAME}#${NAMESPACE}/enhance`,
       service: NAMESPACE,
@@ -113,11 +83,10 @@ function createContribution(codecs) {
           description: 'Live Session Agent resolved by the Host lookup and session authorization.',
         },
         { name: 'text', wire: 'text', source: 'json', codec: codecs.text },
-        { name: 'revision', wire: 'revision', source: 'json', codec: codecs.revision },
       ],
       cancellation: { parameter: 'signal' },
       result: codecs.result,
-      description: 'Enhance the exact current draft once using the explicitly confirmed route.',
+      description: 'Enhance the exact current draft once using the model currently selected for this session.',
     },
   ];
 
@@ -133,17 +102,6 @@ function createContribution(codecs) {
 function createClientContribution(codecs) {
   const host = createContribution(codecs);
   return { package: PACKAGE_NAME, descriptors: host.invocations };
-}
-
-const EMPTY_CONFIG = Object.freeze({
-  provider: '', model: '', revision: '', ready: false, confirmedFree: false, maxTokens: 2048,
-});
-
-function validConfig(value) {
-  return Boolean(value && typeof value === 'object'
-    && typeof value.provider === 'string' && typeof value.model === 'string'
-    && typeof value.revision === 'string' && typeof value.ready === 'boolean'
-    && typeof value.confirmedFree === 'boolean' && Number.isInteger(value.maxTokens));
 }
 
 function validResult(value) {
@@ -169,12 +127,11 @@ function errorOf(error) {
 }
 
 /**
- * 绑定会话的界面状态机。传输、剪贴板与中止器均由外部注入，
+ * 绑定会话的界面状态机。传输、草稿读写与中止器均由外部注入，
  * 因此无需浏览器或模型即可验证每一种竞态。
  */
 function createController({
   sessionId,
-  getConfig,
   enhance,
   copy,
   getDraft,
@@ -182,7 +139,7 @@ function createController({
   createAbort = () => new AbortController(),
 }) {
   if (typeof sessionId !== 'string' || !sessionId) throw new TypeError('sessionId is required');
-  if (typeof getConfig !== 'function' || typeof enhance !== 'function') {
+  if (typeof enhance !== 'function') {
     throw new TypeError('Remote dependencies are required');
   }
   if (typeof getDraft !== 'function' || typeof setDraft !== 'function') {
@@ -192,15 +149,11 @@ function createController({
   let disposed = false;
   let active;
   let requestSeq = 0;
-  let configSeq = 0;
   let copySeq = 0;
   let emptyCloseTimer = null;
   let currentSessionId = sessionId;
   let state = Object.freeze({
     phase: 'idle',
-    config: EMPTY_CONFIG,
-    configLoaded: false,
-    configError: null,
     requestModel: null,
     result: null,
     text: '',
@@ -221,46 +174,14 @@ function createController({
     return () => { listeners.delete(listener); };
   }
 
-  async function refreshConfig() {
-    if (disposed) return state.config;
-    const seq = ++configSeq;
-    let response;
-    try {
-      response = await getConfig();
-    } catch {
-      response = { ok: false, error: { code: 'CONFIG_UNAVAILABLE' } };
-    }
-    if (disposed || seq !== configSeq) return state.config;
-    if (response?.ok !== true || !validConfig(response.value)) {
-      const errorCode = response?.error?.code ?? 'CONFIG_UNAVAILABLE';
-      if (state.configLoaded && state.configError === errorCode) return state.config;
-      set({ configLoaded: true, configError: errorCode });
-      return state.config;
-    }
-    const next = Object.freeze({ ...response.value });
-    const previous = state.config;
-    const same = state.configLoaded && state.configError === null
-      && previous.provider === next.provider && previous.model === next.model
-      && previous.revision === next.revision && previous.ready === next.ready
-      && previous.confirmedFree === next.confirmedFree && previous.maxTokens === next.maxTokens;
-    if (!same) set({ config: next, configLoaded: true, configError: null });
-    return same ? previous : next;
-  }
-
   async function start(text) {
     if (disposed || state.phase === 'loading' || active) return false;
-    const displayed = state.config;
     const requestId = ++requestSeq;
     const controller = createAbort();
     const base = {
-      requestModel: { provider: displayed.provider, model: displayed.model },
+      requestModel: null,
       result: null, text: '', error: null, copyStatus: 'idle',
     };
-    if (state.configError || !displayed.ready || !displayed.provider || !displayed.model
-        || !displayed.revision || !displayed.confirmedFree) {
-      set({ ...base, phase: 'error', error: { code: 'CONFIG_NOT_READY', message: '' } });
-      return false;
-    }
     if (typeof text !== 'string' || !text.trim()) {
       set({ ...base, phase: 'error', error: { code: 'EMPTY_INPUT', message: '' } });
       return false;
@@ -270,25 +191,12 @@ function createController({
       return false;
     }
 
-    active = { requestId, controller, stage: 'config', sessionId: currentSessionId };
+    active = { requestId, controller, sessionId: currentSessionId };
     set({ ...base, phase: 'loading' });
-    const fresh = await refreshConfig();
-    if (disposed || active?.requestId !== requestId) return false;
-    if (state.configError) {
-      active = undefined;
-      set({ phase: 'error', error: { code: 'CONFIG_UNAVAILABLE', message: '' } });
-      return false;
-    }
-    if (fresh.revision !== displayed.revision) {
-      active = undefined;
-      set({ phase: 'error', error: { code: 'CONFIG_CHANGED', message: '' } });
-      return false;
-    }
-
-    active.stage = 'enhance';
     let response;
     try {
-      response = await enhance(currentSessionId, text, fresh.revision, controller.signal);
+      // Host 在维护锁内读取当前会话模型；客户端不缓存或指定模型路由。
+      response = await enhance(currentSessionId, text, controller.signal);
     } catch {
       response = { ok: false, error: { code: 'REQUEST_FAILED', message: '' } };
     }
@@ -314,7 +222,6 @@ function createController({
       return false;
     }
     set({ phase: 'error', result: null, text: '', error });
-    if (error.code === 'CONFIG_CHANGED') void refreshConfig();
     return false;
   }
 
@@ -445,7 +352,6 @@ function createController({
     active = undefined;
     current?.controller.abort();
     ++requestSeq;
-    ++configSeq;
     ++copySeq;
     cancelEmptyClose();
     listeners.clear();
@@ -453,7 +359,7 @@ function createController({
 
   return {
     get sessionId() { return currentSessionId; },
-    getSnapshot, subscribe, refreshConfig, start, cancel, close, noteDraft, setText, copyResult,
+    getSnapshot, subscribe, start, cancel, close, noteDraft, setText, copyResult,
     applyResult, restoreOriginal, dispose,
   };
 }
@@ -467,31 +373,23 @@ const zh = {
   restoreOriginal: '恢复原文',
   emptyDraft: '请先输入草稿。',
   retry: '重试',
-  unconfigured: '未配置模型',
-  unconfirmed: '未确认该路由免费',
-  invalidConfig: '配置无效',
-  readingConfig: '正在读取模型配置…',
   sessionBusy: '会话正在运行，请稍候。',
   inputLocked: '当前输入已锁定。',
   sessionUnavailable: '当前会话不可用。',
   serviceUnavailable: '增强服务不可用。',
-  configUnavailable: '无法读取模型配置。',
   draftTooLong: '草稿超过 20,000 字符上限。',
-  clickHint: '点击仅发送当前草稿一次',
-  error_CONFIG_NOT_READY: '请先在插件配置中明确设置 provider/model，并确认该路由免费。',
-  error_CONFIG_CHANGED: '模型配置已变化，请确认新模型后重新点击。',
-  error_CONFIG_UNAVAILABLE: '无法读取模型配置，请稍后重试。',
+  error_MODEL_NOT_SELECTED: '当前会话还没有选择模型，请先在输入框选择模型。',
   error_EMPTY_INPUT: '请先输入草稿。',
   error_INPUT_TOO_LONG: '草稿超过 20,000 字符上限，未发送。',
-  error_INVALID_CONFIG: '插件配置无效，请检查上限和偏好长度。',
+  error_SERVICE_UNAVAILABLE: '增强服务不可用。',
   error_AGENT_BUSY: '会话正在运行，当前请求未发送；请等待后再试。',
   error_AGENT_NOT_LIVE: '目标会话已不可用，请切换会话后重试。',
   error_EMPTY_RESPONSE: '模型没有返回可用的文本结果。',
   error_INCOMPLETE_RESPONSE: '模型响应未正常完成，未显示不完整结果。',
   error_TIMEOUT: '请求超时，未自动重试。',
   error_PROVIDER_ERROR: '模型调用失败，未自动重试。',
-  error_PROVIDER_BUSY: '模型通道繁忙或免费额度不足，请稍后重试。',
-  error_PROVIDER_CONFIG: '模型通道拒绝了当前配置或请求，请检查插件配置。',
+  error_PROVIDER_BUSY: '当前会话模型繁忙或额度不足，请稍后重试或切换会话模型。',
+  error_PROVIDER_CONFIG: '当前会话模型拒绝了请求，请切换模型或检查该线路配置。',
   error_RESPONSE_TRUNCATED: '输出达到长度上限，未用不完整结果替换草稿。',
   error_INVALID_RESPONSE: '返回结果格式异常，请重试。',
   error_DRAFT_CHANGED: '草稿已变化，未覆盖你的新内容。请重试。',
@@ -500,29 +398,6 @@ const zh = {
   error_PLUGIN_DISPOSED: '增强插件正在卸载或已不可用。',
   error_gateway_cancelled: '请求已取消。',
   error_request: '请求失败，请重新点击后重试。',
-  settingsHint: '只填写你已确认免费的路由。模型与免费确认值必须逐字一致；修改路由后要重新确认。',
-  settingsPresetLabel: '优先选择智谱 GLM 免费模型（可选）',
-  settingsPresetCustom: '自定义路由 / 手动填写',
-  settingsPresetHint: '选择后只会填入提供商与模型，不会自动勾选免费确认，也不会发起请求；请核实免费后手动确认并保存。',
-  settingsProvider: '提供商（provider）',
-  settingsModel: '模型（model）',
-  settingsMaxTokens: '输出上限（maxTokens）',
-  settingsMaxTokensHint: '256–8192 的整数，默认 2048。',
-  settingsPreference: '可选偏好',
-  settingsPreferenceHint: '最多 1000 字符；留空表示不使用额外偏好。',
-  settingsFreeConfirm: '我已确认上面的提供商与模型路由免费',
-  settingsFreeHint: '勾选后，保存时会把免费确认写入当前精确路由。更改提供商或模型后需要重新勾选。',
-  settingsSave: '保存',
-  settingsSaving: '正在保存配置…',
-  settingsSaved: '已保存。',
-  settingsSaveFailed: '保存失败，请检查输入后重试。',
-  settingsInvalidMaxTokens: '输出上限必须是 256 到 8192 的整数。',
-  settingsInvalidPreference: '偏好不能超过 1000 字符。',
-  settingsLoading: '正在读取配置…',
-  settingsUnavailable: '当前无法编辑这项配置。',
-  settingsSummaryUnconfigured: '未配置模型',
-  settingsSummaryFree: '已确认免费',
-  settingsSummaryUnconfirmed: '未确认免费',
 };
 
 const en = {
@@ -533,60 +408,29 @@ const en = {
   restoreOriginal: 'Restore original',
   emptyDraft: 'Enter a draft first.',
   retry: 'Retry',
-  unconfigured: 'No model configured',
-  unconfirmed: 'This route is not confirmed as free',
-  invalidConfig: 'Invalid configuration',
-  readingConfig: 'Reading model configuration…',
   sessionBusy: 'The session is running. Please wait.',
   inputLocked: 'The current input is locked.',
   sessionUnavailable: 'This session is unavailable.',
   serviceUnavailable: 'Enhancement service unavailable.',
-  configUnavailable: 'Could not read model configuration.',
   draftTooLong: 'The draft exceeds 20,000 characters.',
-  clickHint: 'One click sends the current draft once',
-  error_CONFIG_NOT_READY: 'Choose provider/model in the plugin configuration and confirm that this route is free.',
-  error_CONFIG_CHANGED: 'The model configuration changed. Review the new model and click again.',
-  error_CONFIG_UNAVAILABLE: 'Could not read model configuration. Try again later.',
+  error_MODEL_NOT_SELECTED: 'No model is selected for this session. Choose one in the input bar first.',
   error_EMPTY_INPUT: 'Enter a draft first.',
   error_INPUT_TOO_LONG: 'The draft exceeds 20,000 characters and was not sent.',
-  error_INVALID_CONFIG: 'The plugin configuration is invalid. Check the token limit and preference length.',
+  error_SERVICE_UNAVAILABLE: 'Enhancement service unavailable.',
   error_AGENT_BUSY: 'The session is busy and the request was not sent. Try again when it is idle.',
   error_AGENT_NOT_LIVE: 'The target session is no longer available. Switch sessions and try again.',
   error_EMPTY_RESPONSE: 'The model returned no usable text.',
   error_INCOMPLETE_RESPONSE: 'The model response did not finish normally. Partial output is not shown.',
   error_TIMEOUT: 'The request timed out. It was not retried automatically.',
   error_PROVIDER_ERROR: 'The model request failed. It was not retried automatically.',
-  error_PROVIDER_BUSY: 'The model route is busy or its free quota is exhausted. Try again later.',
-  error_PROVIDER_CONFIG: 'The model route rejected the current configuration or request. Check the plugin settings.',
+  error_PROVIDER_BUSY: 'The selected session model is busy or out of quota. Try again later or switch models.',
+  error_PROVIDER_CONFIG: 'The selected session model rejected the request. Switch models or check that route configuration.',
   error_RESPONSE_TRUNCATED: 'The output reached its length limit. The incomplete result was not used to replace the draft.',
   error_INVALID_RESPONSE: 'The response format was invalid. Try again.',
   error_CANCELLED: 'The request was cancelled.',
   error_PLUGIN_DISPOSED: 'The enhancement plugin is unloading or unavailable.',
   error_gateway_cancelled: 'The request was cancelled.',
   error_request: 'The request failed. Click again to retry.',
-  settingsHint: 'Enter only a route you have verified as free. The model and free confirmation must match exactly; re-confirm after changing the route.',
-  settingsPresetLabel: 'Preferred Zhipu GLM free models (optional)',
-  settingsPresetCustom: 'Custom route / enter manually',
-  settingsPresetHint: 'Choosing one only fills the provider and model. It does not confirm the route as free or send a request; verify it, confirm manually, and save.',
-  settingsProvider: 'Provider',
-  settingsModel: 'Model',
-  settingsMaxTokens: 'Output limit (maxTokens)',
-  settingsMaxTokensHint: 'Integer from 256 to 8192; default 2048.',
-  settingsPreference: 'Optional preference',
-  settingsPreferenceHint: 'Up to 1,000 characters. Leave empty for no extra preference.',
-  settingsFreeConfirm: 'I have confirmed that the provider and model route above is free',
-  settingsFreeHint: 'When checked, saving writes the free confirmation for this exact route. Changing the provider or model requires checking it again.',
-  settingsSave: 'Save',
-  settingsSaving: 'Saving configuration…',
-  settingsSaved: 'Saved.',
-  settingsSaveFailed: 'Save failed. Check the input and try again.',
-  settingsInvalidMaxTokens: 'The output limit must be an integer from 256 to 8192.',
-  settingsInvalidPreference: 'The preference must be 1,000 characters or fewer.',
-  settingsLoading: 'Reading configuration…',
-  settingsUnavailable: 'This configuration cannot be edited right now.',
-  settingsSummaryUnconfigured: 'No model configured',
-  settingsSummaryFree: 'Confirmed free',
-  settingsSummaryUnconfirmed: 'Not confirmed free',
 };
 
 const CSS = `
@@ -634,11 +478,8 @@ function createView(React, dependencies) {
     if (controllerRef.current === null) {
       controllerRef.current = createController({
         sessionId,
-        getConfig: dependencies.remote
-          ? () => dependencies.remote.getConfig()
-          : async () => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }),
         enhance: dependencies.remote
-          ? (id, text, revision, signal) => dependencies.remote.enhance(id, text, revision, signal)
+          ? (id, text, signal) => dependencies.remote.enhance(id, text, signal)
           : async () => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }),
         getDraft: () => ({
           text: typeof inputRef.current.draft === 'string' ? inputRef.current.draft : '',
@@ -658,19 +499,6 @@ function createView(React, dependencies) {
       return controller.subscribe(() => setState(controller.getSnapshot()));
     }, [controller]);
 
-    React.useEffect(() => {
-      void controller.refreshConfig();
-      const refresh = () => { void controller.refreshConfig(); };
-      const timer = setInterval(() => {
-        if (typeof document === 'undefined' || document.visibilityState !== 'hidden') refresh();
-      }, 2000);
-      if (typeof window !== 'undefined') window.addEventListener('focus', refresh);
-      return () => {
-        clearInterval(timer);
-        if (typeof window !== 'undefined') window.removeEventListener('focus', refresh);
-      };
-    }, [controller]);
-
     React.useEffect(() => () => { void controller.dispose(); }, [controller]);
 
     const phase = state.phase;
@@ -679,14 +507,8 @@ function createView(React, dependencies) {
       controller.noteDraft(draft);
     }, [controller, draft]);
 
-    const config = state.config;
     let disabledReason = null;
     if (!dependencies.available || !dependencies.remote) disabledReason = t('serviceUnavailable');
-    else if (!state.configLoaded && !state.configError) disabledReason = t('readingConfig');
-    else if (state.configError) disabledReason = t('configUnavailable');
-    else if (!config.provider || !config.model) disabledReason = t('unconfigured');
-    else if (!config.confirmedFree) disabledReason = t('unconfirmed');
-    else if (!config.ready) disabledReason = t('invalidConfig');
     else if (draft.length > 20000) disabledReason = t('draftTooLong');
     else if (removed || openState !== 'open') disabledReason = t('sessionUnavailable');
     else if (running && phase !== 'loading') disabledReason = t('sessionBusy');
@@ -773,268 +595,6 @@ function createView(React, dependencies) {
   return PromptEnhancerView;
 }
 
-const SETTINGS_ROW_KEY = '@local/dsh-prompt-enhancer#prompt-enhancer';
-
-const GLM_FREE_PRESETS = Object.freeze([
-  Object.freeze({ provider: 'zhipu', model: 'glm-4.6v-flash', label: 'GLM-4.6V-Flash' }),
-  Object.freeze({ provider: 'zhipu', model: 'glm-4.1v-thinking-flash', label: 'GLM-4.1V-Thinking-Flash' }),
-  Object.freeze({ provider: 'zhipu', model: 'glm-4v-flash', label: 'GLM-4V-Flash' }),
-]);
-
-function presetKeyForDraft(draft) {
-  const provider = String(draft?.provider ?? '').trim();
-  const model = String(draft?.model ?? '').trim();
-  const preset = GLM_FREE_PRESETS.find(item => item.provider === provider && item.model === model);
-  return preset ? `${preset.provider}/${preset.model}` : '';
-}
-
-function applyPresetToDraft(draft, presetKey) {
-  const preset = GLM_FREE_PRESETS.find(item => `${item.provider}/${item.model}` === presetKey);
-  if (!preset) return draft;
-  return { ...draft, provider: preset.provider, model: preset.model };
-}
-
-const SETTINGS_CSS = `
-.dsh-pe-settings{display:flex;flex-direction:column;gap:14px;max-width:640px;min-width:0;padding:4px 0}
-.dsh-pe-settings-hint{margin:0;font-size:12px;line-height:19px;color:var(--dsw-alias-label-secondary)}
-.dsh-pe-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.dsh-pe-settings-field{display:flex;flex-direction:column;gap:5px;min-width:0}
-.dsh-pe-settings-field[data-wide='true']{grid-column:1/-1}
-.dsh-pe-settings-label{font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}
-.dsh-pe-settings-input{width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:7px 10px;font:inherit;font-size:13px;line-height:20px}
-.dsh-pe-settings-input:focus-visible,.dsh-pe-settings-button:focus-visible,.dsh-pe-settings-check input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-.dsh-pe-settings-input:disabled{opacity:.55;cursor:not-allowed}
-.dsh-pe-settings-textarea{resize:vertical;min-height:76px}
-.dsh-pe-settings-check{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}
-.dsh-pe-settings-check input{margin:3px 0 0;flex:none}
-.dsh-pe-settings-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.dsh-pe-settings-button{appearance:none;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);padding:6px 12px;font:inherit;font-size:13px;line-height:20px;cursor:pointer}
-.dsh-pe-settings-button[data-primary='true']{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}
-.dsh-pe-settings-button:disabled{opacity:.55;cursor:not-allowed}
-.dsh-pe-settings-status{font-size:12px;line-height:18px;color:var(--dsw-alias-state-success-primary)}
-.dsh-pe-settings-status[data-error='true']{color:var(--dsw-alias-state-error-primary)}
-@media (max-width:560px){.dsh-pe-settings-grid{grid-template-columns:1fr}}
-`;
-
-function settingsDraftFromValue(value) {
-  const source = value && typeof value === 'object' ? value : {};
-  const provider = typeof source.provider === 'string' ? source.provider.trim() : '';
-  const model = typeof source.model === 'string' ? source.model.trim() : '';
-  const maxTokens = Number.isInteger(source.maxTokens) ? String(source.maxTokens) : '2048';
-  const preference = typeof source.preference === 'string' ? source.preference : '';
-  const confirmed = provider && model
-    && typeof source.freeConfirmedProvider === 'string'
-    && typeof source.freeConfirmedModel === 'string'
-    && source.freeConfirmedProvider.trim() === provider
-    && source.freeConfirmedModel.trim() === model;
-  return {
-    draft: { provider, model, maxTokens, preference },
-    confirmedRoute: confirmed ? { provider, model } : null,
-  };
-}
-
-function settingsPatchFromDraft(draft, confirmedRoute) {
-  const provider = String(draft?.provider ?? '').trim();
-  const model = String(draft?.model ?? '').trim();
-  const preference = String(draft?.preference ?? '');
-  const maxTokensText = String(draft?.maxTokens ?? '').trim();
-  if (!/^[0-9]+$/.test(maxTokensText)) return { ok: false, errorKey: 'settingsInvalidMaxTokens' };
-  const maxTokens = Number(maxTokensText);
-  if (!Number.isInteger(maxTokens) || maxTokens < 256 || maxTokens > 8192) {
-    return { ok: false, errorKey: 'settingsInvalidMaxTokens' };
-  }
-  if (preference.length > 1000) return { ok: false, errorKey: 'settingsInvalidPreference' };
-  const confirmedFree = Boolean(provider && model && confirmedRoute
-    && confirmedRoute.provider === provider && confirmedRoute.model === model);
-  return {
-    ok: true,
-    patch: {
-      provider,
-      model,
-      freeConfirmedProvider: confirmedFree ? provider : '',
-      freeConfirmedModel: confirmedFree ? model : '',
-      maxTokens,
-      preference,
-    },
-  };
-}
-
-function createSettingsView(React) {
-  const h = React.createElement;
-  return function PromptEnhancerSettingsView(props) {
-    const t = typeof props.t === 'function' ? props.t : key => key;
-    const form = props.form;
-    const snapshot = form?.state;
-    const revision = snapshot?.revision;
-    const current = settingsDraftFromValue(snapshot?.value);
-    const [draft, replaceDraft] = React.useState(() => current.draft);
-    const [confirmedRoute, setConfirmedRoute] = React.useState(() => current.confirmedRoute);
-    const [status, setStatus] = React.useState('');
-    const [saving, setSaving] = React.useState(false);
-    const ids = {
-      provider: `${React.useId()}-provider`,
-      model: `${React.useId()}-model`,
-      maxTokens: `${React.useId()}-max-tokens`,
-      preference: `${React.useId()}-preference`,
-      confirm: `${React.useId()}-confirm`,
-      hint: `${React.useId()}-hint`,
-      preset: `${React.useId()}-preset`,
-    };
-
-    React.useEffect(() => {
-      const next = settingsDraftFromValue(snapshot?.value);
-      replaceDraft(next.draft);
-      setConfirmedRoute(next.confirmedRoute);
-    }, [revision]);
-
-    if (props.view === 'summary') {
-      if (!current.draft.provider || !current.draft.model) return t('settingsSummaryUnconfigured');
-      return `${current.draft.provider}/${current.draft.model} · ${current.confirmedRoute ? t('settingsSummaryFree') : t('settingsSummaryUnconfirmed')}`;
-    }
-
-    const ready = snapshot?.status === 'ready';
-    const writable = snapshot?.writable === true;
-    if (!form || !ready) {
-      return h('p', { className: 'dsh-pe-settings-hint' },
-        snapshot?.status === 'loading' || !snapshot ? t('settingsLoading') : t('settingsUnavailable'));
-    }
-
-    const provider = draft.provider.trim();
-    const model = draft.model.trim();
-    const confirmed = Boolean(provider && model && confirmedRoute
-      && confirmedRoute.provider === provider && confirmedRoute.model === model);
-    const disabled = saving || !writable;
-    const statusKey = status;
-    const statusIsError = statusKey !== '' && statusKey !== 'settingsSaved';
-    const presetValue = presetKeyForDraft(draft);
-
-    function edit(field, value) {
-      replaceDraft(previous => ({ ...previous, [field]: value }));
-      setStatus('');
-    }
-
-    function choosePreset(event) {
-      const key = event.target.value;
-      if (!key) return;
-      replaceDraft(previous => applyPresetToDraft(previous, key));
-      setStatus('');
-    }
-
-    async function save() {
-      const built = settingsPatchFromDraft(draft, confirmedRoute);
-      if (!built.ok) {
-        setStatus(built.errorKey);
-        return;
-      }
-      setSaving(true);
-      setStatus('');
-      try {
-        const ops = ['provider', 'model', 'freeConfirmedProvider', 'freeConfirmedModel', 'maxTokens', 'preference']
-          .map(field => ({ op: 'set', path: [field], value: built.patch[field] }));
-        const accepted = await form.mutate(ops, snapshot.revision);
-        setStatus(accepted ? 'settingsSaved' : 'settingsSaveFailed');
-        if (accepted) {
-          replaceDraft({
-            provider: built.patch.provider,
-            model: built.patch.model,
-            maxTokens: String(built.patch.maxTokens),
-            preference: built.patch.preference,
-          });
-          setConfirmedRoute(built.patch.freeConfirmedProvider
-            ? { provider: built.patch.provider, model: built.patch.model }
-            : null);
-        }
-      } catch {
-        setStatus('settingsSaveFailed');
-      } finally {
-        setSaving(false);
-      }
-    }
-
-    return h(React.Fragment, null,
-      h('style', null, SETTINGS_CSS),
-      h('div', { className: 'dsh-pe-settings' },
-        h('p', { className: 'dsh-pe-settings-hint' }, t('settingsHint')),
-        h('div', { className: 'dsh-pe-settings-field', 'data-wide': 'true' },
-          h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.preset }, t('settingsPresetLabel')),
-          h('select', {
-            id: ids.preset, className: 'dsh-pe-settings-input', value: presetValue, disabled: disabled,
-            'aria-describedby': `${ids.preset}-hint`,
-            onChange: choosePreset,
-          },
-            h('option', { value: '' }, t('settingsPresetCustom')),
-            ...GLM_FREE_PRESETS.map(item => h('option', {
-              key: `${item.provider}/${item.model}`, value: `${item.provider}/${item.model}`,
-            }, `${item.label} · ${item.provider}/${item.model}`)),
-          ),
-          h('span', { className: 'dsh-pe-settings-hint', id: `${ids.preset}-hint` }, t('settingsPresetHint')),
-        ),
-        h('div', { className: 'dsh-pe-settings-grid' },
-          h('div', { className: 'dsh-pe-settings-field' },
-            h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.provider }, t('settingsProvider')),
-            h('input', {
-              id: ids.provider, className: 'dsh-pe-settings-input', type: 'text', value: draft.provider,
-              disabled: disabled, autoComplete: 'off', autoCapitalize: 'none', spellCheck: false,
-              onChange: event => edit('provider', event.target.value),
-            }),
-          ),
-          h('div', { className: 'dsh-pe-settings-field' },
-            h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.model }, t('settingsModel')),
-            h('input', {
-              id: ids.model, className: 'dsh-pe-settings-input', type: 'text', value: draft.model,
-              disabled: disabled, autoComplete: 'off', autoCapitalize: 'none', spellCheck: false,
-              onChange: event => edit('model', event.target.value),
-            }),
-          ),
-          h('div', { className: 'dsh-pe-settings-field' },
-            h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.maxTokens }, t('settingsMaxTokens')),
-            h('input', {
-              id: ids.maxTokens, className: 'dsh-pe-settings-input', type: 'number', min: 256, max: 8192, step: 1,
-              value: draft.maxTokens, disabled: disabled,
-              'aria-describedby': ids.hint,
-              onChange: event => edit('maxTokens', event.target.value),
-            }),
-            h('span', { className: 'dsh-pe-settings-hint', id: ids.hint }, t('settingsMaxTokensHint')),
-          ),
-          h('div', { className: 'dsh-pe-settings-field', 'data-wide': 'true' },
-            h('label', { className: 'dsh-pe-settings-label', htmlFor: ids.preference }, t('settingsPreference')),
-            h('textarea', {
-              id: ids.preference, className: 'dsh-pe-settings-input dsh-pe-settings-textarea',
-              rows: 3, maxLength: 1000, value: draft.preference, disabled: disabled,
-              onChange: event => edit('preference', event.target.value),
-            }),
-            h('span', { className: 'dsh-pe-settings-hint' }, t('settingsPreferenceHint')),
-          ),
-        ),
-        h('div', null,
-          h('label', { className: 'dsh-pe-settings-check', htmlFor: ids.confirm },
-            h('input', {
-              id: ids.confirm, type: 'checkbox', checked: confirmed, disabled: disabled || !provider || !model,
-              onChange: event => {
-                setConfirmedRoute(event.target.checked ? { provider, model } : null);
-                setStatus('');
-              },
-            }),
-            h('span', null, t('settingsFreeConfirm')),
-          ),
-          h('p', { className: 'dsh-pe-settings-hint' }, t('settingsFreeHint')),
-        ),
-        h('div', { className: 'dsh-pe-settings-actions' },
-          h('button', {
-            type: 'button', className: 'dsh-pe-settings-button', 'data-primary': 'true',
-            disabled: disabled, onClick: () => { void save(); },
-          }, t('settingsSave')),
-          saving ? h('span', { className: 'dsh-pe-settings-status', role: 'status' }, t('settingsSaving')) : null,
-          !saving && statusKey ? h('span', {
-            className: 'dsh-pe-settings-status', role: statusIsError ? 'alert' : 'status',
-            'data-error': statusIsError ? 'true' : 'false',
-          }, t(statusKey)) : null,
-        ),
-      ),
-    );
-  };
-}
-
     return {
       inject: ['slots', 'locale', 'remote'],
       async apply(ctx) {
@@ -1050,18 +610,12 @@ function createSettingsView(React) {
         }
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'prompt enhancer: dictionaries');
         const View = createView(React, { get available() { return available; }, get remote() { return remote; } });
-        const SettingsView = createSettingsView(React);
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
           name: 'conversation.input.right',
           id: 'prompt-enhancer',
           order: 30,
           locale: NS,
         }, View));
-        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-          name: 'plugins.row.config',
-          key: SETTINGS_ROW_KEY,
-          locale: NS,
-        }, SettingsView));
       },
     };
   },

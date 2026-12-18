@@ -17,11 +17,7 @@ try {
   createLlmStreamBilling = null;
 }
 
-const config = {
-  provider: 'offline-route', model: 'offline-model:free',
-  freeConfirmedProvider: 'offline-route', freeConfirmedModel: 'offline-model:free',
-  maxTokens: 2048, preference: '',
-};
+const selectedRoute = { provider: 'offline-route', model: 'offline-model:free' };
 const chunks = [
   { type: 'text-delta', index: 0, text: 'Offline result' },
   { type: 'usage', usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10 } },
@@ -34,15 +30,15 @@ function simulate({ streamChunks = chunks, sessionId = 'session-1', signal } = {
     account: (...args) => { accounts.push(args); },
     now: () => 1700000000000,
   });
-  const agent = { id: sessionId };
+  const agent = { id: sessionId, model: { current: () => selectedRoute } };
   const source = async function* () { for (const chunk of streamChunks) yield chunk; };
   const enhancer = createEnhancer({
-    getConfig: () => config,
+    resolveModel: candidate => candidate.model.current(),
     isLiveAgent: candidate => candidate === agent,
     runMaintenance: async (_agent, operation) => operation(),
     stream: options => listener(options, () => source()),
   });
-  const result = enhancer.enhance(agent, 'Draft', enhancer.getConfig().revision, signal);
+  const result = enhancer.enhance(agent, 'Draft', signal);
   return { accounts, result };
 }
 
@@ -76,7 +72,7 @@ test('cancel after usage propagates close without retrying or duplicating accoun
   let closeCount = 0;
   const accounts = [];
   const listener = createLlmStreamBilling({ account: (...args) => accounts.push(args) });
-  const agent = { id: 'session-cancel' };
+  const agent = { id: 'session-cancel', model: { current: () => selectedRoute } };
   let enqueued = false;
   const source = () => ({
     [Symbol.asyncIterator]() {
@@ -94,12 +90,12 @@ test('cancel after usage propagates close without retrying or duplicating accoun
     },
   });
   const enhancer = createEnhancer({
-    getConfig: () => config,
+    resolveModel: candidate => candidate.model.current(),
     isLiveAgent: candidate => candidate === agent,
     runMaintenance: async (_agent, operation) => operation(),
     stream: options => listener(options, () => source()),
   });
-  await assert.rejects(enhancer.enhance(agent, 'Draft', enhancer.getConfig().revision, controller.signal), { name: 'AbortError' });
+  await assert.rejects(enhancer.enhance(agent, 'Draft', controller.signal), { name: 'AbortError' });
   // 上游只被拉取一次，消费者通过两层包装关闭了它，
   // 已上报的 usage 只记账一次，不随包装层数重复。
   assert.equal(closeCount, 1);

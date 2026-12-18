@@ -2,10 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createController } from '../client/controller.js';
 
-const config = {
-  provider: 'free-route', model: 'text-model:free', revision: 'rev-1',
-  ready: true, confirmedFree: true, maxTokens: 2048,
-};
 const success = {
   ok: true, value: {
     text: 'Enhanced text', provider: 'free-route', model: 'text-model:free', usageReported: true,
@@ -19,12 +15,11 @@ function deferred() {
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
-function fixture({ currentConfig = config, getConfig, enhance, copy, getDraft, setDraft } = {}) {
-  const calls = { config: 0, enhance: [], copy: [], draft: [], writes: [] };
+function fixture({ enhance, copy, getDraft, setDraft } = {}) {
+  const calls = { enhance: [], copy: [], draft: [], writes: [] };
   let draft = { text: 'Current draft', revision: 1 };
   const controller = createController({
     sessionId: 'session-1',
-    getConfig: getConfig ?? (async () => { calls.config += 1; return { ok: true, value: currentConfig }; }),
     enhance: enhance ?? (async (...args) => { calls.enhance.push(args); return success; }),
     copy: copy ?? (async text => { calls.copy.push(text); }),
     getDraft: getDraft ?? (() => { calls.draft.push({ ...draft }); return { ...draft }; }),
@@ -40,7 +35,6 @@ test('double click while loading creates only one Host enhancement call', async 
   const { controller, calls } = fixture({
     enhance: (...args) => { calls.enhance.push(args); return enhancement; },
   });
-  await controller.refreshConfig();
   const first = controller.start('Current draft');
   const second = controller.start('Current draft');
   assert.equal(await second, false);
@@ -58,9 +52,8 @@ test('cancel aborts and a late success never overwrites cancelled state', async 
   const gate = deferred();
   let signal;
   const { controller } = fixture({
-    enhance: (_session, _text, _revision, callSignal) => { signal = callSignal; return gate.promise; },
+    enhance: (_session, _text, callSignal) => { signal = callSignal; return gate.promise; },
   });
-  await controller.refreshConfig();
   const pending = controller.start('Draft');
   await tick();
   controller.cancel();
@@ -76,9 +69,8 @@ test('dispose on unmount aborts and ignores a late successful response', async (
   const gate = deferred();
   let signal;
   const { controller } = fixture({
-    enhance: (_session, _text, _revision, callSignal) => { signal = callSignal; return gate.promise; },
+    enhance: (_session, _text, callSignal) => { signal = callSignal; return gate.promise; },
   });
-  await controller.refreshConfig();
   const pending = controller.start('Draft');
   await tick();
   await controller.dispose();
@@ -91,12 +83,10 @@ test('dispose on unmount aborts and ignores a late successful response', async (
 test('a response from an earlier session is never published after controller replacement', async () => {
   const gate = deferred();
   let oldSignal;
-  const old = fixture({ enhance: (_s, _t, _r, signal) => { oldSignal = signal; return gate.promise; } });
-  await old.controller.refreshConfig();
+  const old = fixture({ enhance: (_s, _t, signal) => { oldSignal = signal; return gate.promise; } });
   const pending = old.controller.start('Draft');
   await tick();
   const next = fixture();
-  await next.controller.refreshConfig();
   await old.controller.dispose();
   assert.equal(oldSignal.aborted, true);
   gate.resolve(success);
@@ -108,7 +98,6 @@ test('a response from an earlier session is never published after controller rep
 
 test('copy uses the users edited text after success', async () => {
   const { controller, calls } = fixture();
-  await controller.refreshConfig();
   await controller.start('Draft');
   controller.setText('Edited by user');
   assert.equal(await controller.copyResult(), true);
@@ -119,7 +108,6 @@ test('copy uses the users edited text after success', async () => {
 
 test('clipboard failure keeps the editable text and reports the failure', async () => {
   const { controller } = fixture({ copy: async () => { throw new Error('denied'); } });
-  await controller.refreshConfig();
   await controller.start('Draft');
   controller.setText('Keep this');
   assert.equal(await controller.copyResult(), false);
@@ -128,57 +116,41 @@ test('clipboard failure keeps the editable text and reports the failure', async 
   assert.equal(controller.getSnapshot().copyStatus, 'error');
 });
 
-test('stale displayed model is rejected locally after preflight and dispatches zero requests', async () => {
-  const newer = { ...config, model: 'different-model:free', revision: 'rev-2' };
-  let current = config;
-  const { controller, calls } = fixture({ getConfig: async () => ({ ok: true, value: current }) });
-  await controller.refreshConfig();
-  current = newer;
-  assert.equal(await controller.start('Draft'), false);
-  assert.equal(calls.enhance.length, 0);
-  assert.equal(controller.getSnapshot().phase, 'error');
-  assert.equal(controller.getSnapshot().error.code, 'CONFIG_CHANGED');
-  assert.equal(controller.getSnapshot().config.model, 'different-model:free');
+test('client sends only session, draft and cancellation signal so the host can read the current model', async () => {
+  const { controller, calls } = fixture();
+  assert.equal('refreshConfig' in controller, false);
+  assert.equal(await controller.start('Draft'), true);
+  assert.equal(calls.enhance.length, 1);
+  assert.equal(calls.enhance[0].length, 3);
+  assert.equal(calls.enhance[0][0], 'session-1');
+  assert.equal(calls.enhance[0][1], 'Draft');
+  assert.ok(calls.enhance[0][2] instanceof AbortSignal);
+  assert.deepEqual(controller.getSnapshot().requestModel, { provider: 'free-route', model: 'text-model:free' });
 });
 
-test('unconfigured or unconfirmed models never call enhancement', async () => {
-  for (const value of [
-    { ...config, provider: '', model: '', confirmedFree: false, ready: false },
-    { ...config, confirmedFree: false, ready: false },
-  ]) {
-    const { controller, calls } = fixture({ currentConfig: value });
-    await controller.refreshConfig();
-    assert.equal(await controller.start('Draft'), false);
-    assert.equal(calls.enhance.length, 0);
-    assert.equal(controller.getSnapshot().error.code, 'CONFIG_NOT_READY');
-  }
-});
-
-test('Reloaded model stays visible for an in-flight result while next config is displayed', async () => {
-  const gate = deferred();
-  let current = config;
-  const { controller } = fixture({
-    getConfig: async () => ({ ok: true, value: current }),
-    enhance: () => gate.promise,
+test('host model errors are retained and retry succeeds after the session model becomes available', async () => {
+  let attempt = 0;
+  const { controller, calls } = fixture({
+    enhance: async () => {
+      attempt += 1;
+      return attempt === 1
+        ? { ok: false, error: { code: 'MODEL_NOT_SELECTED', message: 'choose one' } }
+        : success;
+    },
   });
-  await controller.refreshConfig();
-  const pending = controller.start('Draft');
-  await tick();
-  current = { ...config, model: 'next-model:free', revision: 'rev-2' };
-  await controller.refreshConfig();
-  assert.equal(controller.getSnapshot().config.model, 'next-model:free');
-  assert.deepEqual(controller.getSnapshot().requestModel, { provider: 'free-route', model: 'text-model:free' });
-  gate.resolve(success);
-  await pending;
-  assert.deepEqual(controller.getSnapshot().result, success.value);
-  assert.deepEqual(controller.getSnapshot().requestModel, { provider: 'free-route', model: 'text-model:free' });
+  assert.equal(await controller.start('Draft'), false);
+  assert.equal(controller.getSnapshot().phase, 'error');
+  assert.equal(controller.getSnapshot().error.code, 'MODEL_NOT_SELECTED');
+  assert.equal(await controller.start('Draft'), true);
+  assert.equal(controller.getSnapshot().phase, 'success');
+  assert.equal(attempt, 2);
+  assert.equal(calls.writes.length, 0);
 });
 
 test('host failure code is retained and cancellation through close aborts loading', async () => {
   const { controller } = fixture({
     enhance: async () => ({ ok: false, error: { code: 'AGENT_BUSY', message: 'busy' } }),
   });
-  await controller.refreshConfig();
   await controller.start('Draft');
   assert.equal(controller.getSnapshot().error.code, 'AGENT_BUSY');
   controller.close();
@@ -186,8 +158,7 @@ test('host failure code is retained and cancellation through close aborts loadin
 
   const gate = deferred();
   let signal;
-  const second = fixture({ enhance: (_s, _t, _r, value) => { signal = value; return gate.promise; } });
-  await second.controller.refreshConfig();
+  const second = fixture({ enhance: (_s, _t, value) => { signal = value; return gate.promise; } });
   const pending = second.controller.start('Draft');
   await tick();
   second.controller.close();
@@ -201,7 +172,6 @@ test('host failure code is retained and cancellation through close aborts loadin
 test('successful enhancement replaces the unchanged draft and can restore the original', async () => {
   const fixtureState = fixture();
   const { controller, calls } = fixtureState;
-  await controller.refreshConfig();
   assert.equal(await controller.start('Current draft'), true);
 
   assert.equal(await controller.applyResult(1), true);
@@ -221,7 +191,6 @@ test('successful enhancement replaces the unchanged draft and can restore the or
 test('clearing the draft closes the old restore state before a new draft is entered', async () => {
   const fixtureState = fixture();
   const { controller, calls } = fixtureState;
-  await controller.refreshConfig();
   assert.equal(await controller.start('Current draft'), true);
   assert.equal(await controller.applyResult(1), true);
 
@@ -241,7 +210,6 @@ test('clearing the draft closes the old restore state before a new draft is ente
 test('a transient empty draft during an edit does not clear the restore state', async () => {
   const fixtureState = fixture();
   const { controller, calls } = fixtureState;
-  await controller.refreshConfig();
   assert.equal(await controller.start('Current draft'), true);
   assert.equal(await controller.applyResult(1), true);
 
@@ -260,7 +228,6 @@ test('a transient empty draft during an edit does not clear the restore state', 
 test('a sustained empty draft clears the restore state after the debounce', async () => {
   const fixtureState = fixture();
   const { controller, calls } = fixtureState;
-  await controller.refreshConfig();
   assert.equal(await controller.start('Current draft'), true);
   assert.equal(await controller.applyResult(1), true);
 
@@ -277,7 +244,6 @@ test('a sustained empty draft clears the restore state after the debounce', asyn
 test('draft revision changes during the request prevent replacement', async () => {
   const fixtureState = fixture();
   const { controller, calls } = fixtureState;
-  await controller.refreshConfig();
   assert.equal(await controller.start('Current draft'), true);
   fixtureState.draft = { text: 'Edited while waiting', revision: 2 };
 
@@ -290,14 +256,12 @@ test('draft revision changes during the request prevent replacement', async () =
 
 test('failed or cancelled enhancement never writes or snapshots the draft', async () => {
   const failed = fixture({ enhance: async () => ({ ok: false, error: { code: 'TIMEOUT' } }) });
-  await failed.controller.refreshConfig();
   assert.equal(await failed.controller.start('Current draft'), false);
   assert.deepEqual(failed.calls.writes, []);
   assert.equal(failed.controller.getSnapshot().originalDraft, null);
 
   const gate = deferred();
   const cancelled = fixture({ enhance: () => gate.promise });
-  await cancelled.controller.refreshConfig();
   const pending = cancelled.controller.start('Current draft');
   await tick();
   cancelled.controller.cancel();
