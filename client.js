@@ -194,6 +194,7 @@ function createController({
   let requestSeq = 0;
   let configSeq = 0;
   let copySeq = 0;
+  let emptyCloseTimer = null;
   let currentSessionId = sessionId;
   let state = Object.freeze({
     phase: 'idle',
@@ -326,8 +327,38 @@ function createController({
     set({ phase: 'cancelled', result: null, text: '', error: null, copyStatus: 'idle' });
   }
 
+  function cancelEmptyClose() {
+    if (emptyCloseTimer === null) return;
+    clearTimeout(emptyCloseTimer);
+    emptyCloseTimer = null;
+  }
+
+  /**
+   * 用户清空草稿后关闭恢复状态；短暂的空草稿快照（编辑器改写过程中的中间态）不能清除成功结果。
+   */
+  function noteDraft(text) {
+    if (disposed) return;
+    if (typeof text === 'string' && text.trim()) {
+      cancelEmptyClose();
+      return;
+    }
+    if (emptyCloseTimer !== null) return;
+    emptyCloseTimer = setTimeout(() => {
+      emptyCloseTimer = null;
+      if (disposed) return;
+      let current;
+      try {
+        current = draftOf(getDraft());
+      } catch {
+        return;
+      }
+      if (current && !current.text.trim()) close();
+    }, 120);
+  }
+
   function close() {
     if (disposed) return;
+    cancelEmptyClose();
     if (active) {
       active.controller.abort();
       active = undefined;
@@ -416,12 +447,13 @@ function createController({
     ++requestSeq;
     ++configSeq;
     ++copySeq;
+    cancelEmptyClose();
     listeners.clear();
   }
 
   return {
     get sessionId() { return currentSessionId; },
-    getSnapshot, subscribe, refreshConfig, start, cancel, close, setText, copyResult,
+    getSnapshot, subscribe, refreshConfig, start, cancel, close, noteDraft, setText, copyResult,
     applyResult, restoreOriginal, dispose,
   };
 }
@@ -433,6 +465,7 @@ const zh = {
   loadingHint: '模型正在生成，可以随时取消。',
   cancel: '取消',
   restoreOriginal: '恢复原文',
+  emptyDraft: '请先输入草稿。',
   retry: '重试',
   unconfigured: '未配置模型',
   unconfirmed: '未确认该路由免费',
@@ -457,6 +490,9 @@ const zh = {
   error_INCOMPLETE_RESPONSE: '模型响应未正常完成，未显示不完整结果。',
   error_TIMEOUT: '请求超时，未自动重试。',
   error_PROVIDER_ERROR: '模型调用失败，未自动重试。',
+  error_PROVIDER_BUSY: '模型通道繁忙或免费额度不足，请稍后重试。',
+  error_PROVIDER_CONFIG: '模型通道拒绝了当前配置或请求，请检查插件配置。',
+  error_RESPONSE_TRUNCATED: '输出达到长度上限，未用不完整结果替换草稿。',
   error_INVALID_RESPONSE: '返回结果格式异常，请重试。',
   error_DRAFT_CHANGED: '草稿已变化，未覆盖你的新内容。请重试。',
   error_DRAFT_WRITE_FAILED: '无法更新输入框，请重试。',
@@ -495,6 +531,7 @@ const en = {
   loadingHint: 'The model is responding. You can cancel at any time.',
   cancel: 'Cancel',
   restoreOriginal: 'Restore original',
+  emptyDraft: 'Enter a draft first.',
   retry: 'Retry',
   unconfigured: 'No model configured',
   unconfirmed: 'This route is not confirmed as free',
@@ -519,6 +556,9 @@ const en = {
   error_INCOMPLETE_RESPONSE: 'The model response did not finish normally. Partial output is not shown.',
   error_TIMEOUT: 'The request timed out. It was not retried automatically.',
   error_PROVIDER_ERROR: 'The model request failed. It was not retried automatically.',
+  error_PROVIDER_BUSY: 'The model route is busy or its free quota is exhausted. Try again later.',
+  error_PROVIDER_CONFIG: 'The model route rejected the current configuration or request. Check the plugin settings.',
+  error_RESPONSE_TRUNCATED: 'The output reached its length limit. The incomplete result was not used to replace the draft.',
   error_INVALID_RESPONSE: 'The response format was invalid. Try again.',
   error_CANCELLED: 'The request was cancelled.',
   error_PLUGIN_DISPOSED: 'The enhancement plugin is unloading or unavailable.',
@@ -550,19 +590,20 @@ const en = {
 };
 
 const CSS = `
-.dsh-pe-entry{display:flex;align-items:center;gap:6px;min-width:0;height:100%}
-.dsh-pe-button{appearance:none;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);padding:6px 12px;font:inherit;font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}
-.dsh-pe-button:hover:not(:disabled){border-color:var(--dsw-alias-border-l2)}
-.dsh-pe-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-.dsh-pe-button:disabled{opacity:.55;cursor:not-allowed}
-.dsh-pe-button[data-primary='true']{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}
-.dsh-pe-progress{width:42px;height:3px;border-radius:2px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
-.dsh-pe-progress::after{content:'';display:block;width:38%;height:100%;background:var(--dsw-alias-brand-primary);animation:dsh-pe-indeterminate 1.3s ease-in-out infinite}
-@keyframes dsh-pe-indeterminate{0%{transform:translateX(-110%)}100%{transform:translateX(290%)}}
-.dsh-pe-status{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
-.dsh-pe-status[data-error='true']{color:var(--dsw-alias-state-error-primary)}
-@media (max-width:480px){.dsh-pe-entry{gap:4px}.dsh-pe-status{max-width:130px}.dsh-pe-button{padding:4px 7px}}
-@media (prefers-reduced-motion:reduce){.dsh-pe-progress::after{animation:none;width:100%}}
+.dsh-pe-entry{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;--dsh-pe-ink:#00232c;--dsh-pe-bg:#e7f0f2;--dsh-pe-hover:#d8e9ed;--dsh-pe-tip:#405a61}
+.dsh-pe-trigger{appearance:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:999px;background:var(--dsh-pe-bg);color:var(--dsh-pe-ink);cursor:pointer;transition:background .15s ease,transform .15s ease}
+.dsh-pe-trigger:hover:not(:disabled){background:var(--dsh-pe-hover)}
+.dsh-pe-trigger:active:not(:disabled){transform:scale(.94)}
+.dsh-pe-trigger:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.dsh-pe-trigger:disabled{opacity:.42;cursor:not-allowed}
+.dsh-pe-trigger[data-state='error']{--dsh-pe-bg:#fdecec;--dsh-pe-hover:#fbdad9;--dsh-pe-ink:#b42318}
+.dsh-pe-icon{display:block;width:18px;height:18px;pointer-events:none}
+.dsh-pe-spin{animation:dsh-pe-rotate .9s linear infinite}
+@keyframes dsh-pe-rotate{to{transform:rotate(360deg)}}
+.dsh-pe-tooltip{position:absolute;left:50%;bottom:calc(100% + 8px);z-index:80;width:max-content;max-width:min(288px,72vw);padding:6px 10px;border-radius:8px;background:var(--dsh-pe-tip);color:#fff;font-size:12px;font-weight:500;line-height:18px;white-space:normal;text-align:left;pointer-events:none;opacity:0;visibility:hidden;transform:translate(-50%,3px);transition:opacity .12s ease,transform .12s ease,visibility .12s}
+.dsh-pe-entry:hover .dsh-pe-tooltip,.dsh-pe-trigger:focus-visible+.dsh-pe-tooltip{opacity:1;visibility:visible;transform:translate(-50%,0)}
+.dsh-pe-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media (prefers-reduced-motion:reduce){.dsh-pe-spin{animation:none}.dsh-pe-trigger,.dsh-pe-tooltip{transition:none}}
 `;
 
 function errorText(t, error) {
@@ -635,9 +676,8 @@ function createView(React, dependencies) {
     const phase = state.phase;
     const draft = typeof input.draft === 'string' ? input.draft : '';
     React.useEffect(() => {
-      if (!draft.trim()) controller.close();
+      controller.noteDraft(draft);
     }, [controller, draft]);
-    if (!draft.trim()) return null;
 
     const config = state.config;
     let disabledReason = null;
@@ -651,6 +691,7 @@ function createView(React, dependencies) {
     else if (removed || openState !== 'open') disabledReason = t('sessionUnavailable');
     else if (running && phase !== 'loading') disabledReason = t('sessionBusy');
     else if (input.phase && input.phase !== 'plain') disabledReason = t('inputLocked');
+    else if (!draft.trim()) disabledReason = t('emptyDraft');
 
     const hasOriginal = Boolean(state.originalDraft);
     const canRestore = hasOriginal && !removed && openState === 'open';
@@ -661,34 +702,72 @@ function createView(React, dependencies) {
         if (ok) void controller.applyResult(expectedDraftRev);
       });
     };
-    const action = phase === 'loading'
-      ? h('button', {
-          type: 'button', className: 'dsh-pe-button', onClick: () => controller.cancel(),
-        }, t('cancel'))
+
+    const errorMessage = phase === 'error' ? errorText(t, state.error) : null;
+    const stateName = phase === 'loading' ? 'loading' : hasOriginal ? 'success' : phase === 'error' ? 'error' : 'idle';
+    const tip = phase === 'loading'
+      ? t('cancel')
       : hasOriginal
-        ? h('button', {
-            type: 'button', className: 'dsh-pe-button', disabled: !canRestore,
-            onClick: () => { void controller.restoreOriginal(); },
-          }, t('restoreOriginal'))
-        : h('button', {
-            type: 'button', className: 'dsh-pe-button', 'data-primary': 'true', disabled: !canStart,
-            title: disabledReason ?? t('clickHint'),
-            onClick: () => { if (canStart) runEnhancement(); },
-          }, phase === 'error' ? t('retry') : t('action'));
-    const feedback = phase === 'loading'
-      ? [
-          h('div', { key: 'progress', className: 'dsh-pe-progress', role: 'progressbar', 'aria-label': t('loading') }),
-          h('span', { key: 'loading', className: 'dsh-pe-status', role: 'status', 'aria-live': 'polite' }, t('loadingHint')),
-        ]
-      : phase === 'error'
-        ? h('span', { className: 'dsh-pe-status', role: 'alert', 'data-error': 'true' }, errorText(t, state.error))
-        : disabledReason && !hasOriginal
-          ? h('span', { className: 'dsh-pe-status', title: disabledReason }, disabledReason)
-          : null;
+        ? t('restoreOriginal')
+        : errorMessage
+          ? errorMessage
+          : draft.trim() && disabledReason
+            ? `${t('action')}：${disabledReason}`
+            : t('action');
+    const accessibleLabel = phase === 'loading'
+      ? `${t('cancel')}：${t('loading')}`
+      : hasOriginal
+        ? t('restoreOriginal')
+        : errorMessage
+          ? `${t('action')}：${errorMessage}`
+          : disabledReason
+            ? `${t('action')}：${disabledReason}`
+            : t('action');
+    const svg = (children, className = 'dsh-pe-icon') => h('svg', {
+      className, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true', focusable: 'false',
+      stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round',
+    }, children);
+    const icon = phase === 'loading'
+      ? svg([
+          h('circle', { key: 'track', cx: 12, cy: 12, r: 8, opacity: 0.25 }),
+          h('path', { key: 'arc', d: 'M12 4a8 8 0 0 1 8 8' }),
+        ], 'dsh-pe-icon dsh-pe-spin')
+      : hasOriginal
+        ? svg([
+            h('path', { key: 'arrow', d: 'M9 7 5 11l4 4' }),
+            h('path', { key: 'return', d: 'M5 11h8a5 5 0 0 1 5 5v1' }),
+          ])
+        : phase === 'error'
+          ? svg([
+              h('path', { key: 'outer', d: 'M20 11a8 8 0 0 0-14.6-4.4L4 8' }),
+              h('path', { key: 'top', d: 'M4 4v4h4' }),
+              h('path', { key: 'inner', d: 'M4 13a8 8 0 0 0 14.6 4.4L20 16' }),
+              h('path', { key: 'bottom', d: 'M20 20v-4h-4' }),
+            ])
+          : svg(h('path', { d: 'M12 3c.8 5.3 3.7 8.2 9 9-5.3.8-8.2 3.7-9 9-.8-5.3-3.7-8.2-9-9 5.3-.8 8.2-3.7 9-9Z' }));
+    const disabled = phase === 'loading' ? false : hasOriginal ? !canRestore : !canStart;
+    const action = h('button', {
+      type: 'button', className: 'dsh-pe-trigger', 'data-state': stateName,
+      'aria-label': accessibleLabel, 'aria-description': stateName,
+      'aria-busy': phase === 'loading' ? 'true' : undefined, disabled,
+      onClick: () => {
+        if (phase === 'loading') controller.cancel();
+        else if (hasOriginal) { if (canRestore) void controller.restoreOriginal(); }
+        else if (canStart) runEnhancement();
+      },
+    }, icon);
+    const announcement = phase === 'loading' ? t('loadingHint') : errorMessage ?? '';
 
     return h(React.Fragment, null,
       h('style', null, CSS),
-      h('div', { className: 'dsh-pe-entry', title: disabledReason ?? t('clickHint') }, action, feedback),
+      h('div', { className: 'dsh-pe-entry', 'data-state': stateName },
+        action,
+        h('span', { className: 'dsh-pe-tooltip', role: 'tooltip', 'aria-hidden': 'true' }, tip),
+        h('span', {
+          className: 'dsh-pe-sr', role: phase === 'error' ? 'alert' : 'status',
+          'aria-live': phase === 'error' ? 'assertive' : 'polite',
+        }, announcement),
+      ),
     );
   }
   return PromptEnhancerView;

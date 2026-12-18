@@ -238,6 +238,42 @@ test('clearing the draft closes the old restore state before a new draft is ente
   assert.deepEqual(calls.writes, ['Enhanced text', 'Enhanced text', 'New draft']);
 });
 
+test('a transient empty draft during an edit does not clear the restore state', async () => {
+  const fixtureState = fixture();
+  const { controller, calls } = fixtureState;
+  await controller.refreshConfig();
+  assert.equal(await controller.start('Current draft'), true);
+  assert.equal(await controller.applyResult(1), true);
+
+  fixtureState.draft = { text: '', revision: 2 };
+  controller.noteDraft('');
+  fixtureState.draft = { text: 'Enhanced text', revision: 3 };
+  controller.noteDraft('Enhanced text');
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(controller.getSnapshot().phase, 'success');
+  assert.equal(controller.getSnapshot().originalDraft.text, 'Current draft');
+  assert.equal(await controller.restoreOriginal(), true);
+  assert.equal(fixtureState.draft.text, 'Current draft');
+  assert.deepEqual(calls.writes, ['Enhanced text', 'Current draft']);
+});
+
+test('a sustained empty draft clears the restore state after the debounce', async () => {
+  const fixtureState = fixture();
+  const { controller, calls } = fixtureState;
+  await controller.refreshConfig();
+  assert.equal(await controller.start('Current draft'), true);
+  assert.equal(await controller.applyResult(1), true);
+
+  fixtureState.draft = { text: '', revision: 2 };
+  controller.noteDraft('');
+  assert.equal(controller.getSnapshot().phase, 'success');
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(controller.getSnapshot().phase, 'idle');
+  assert.equal(controller.getSnapshot().originalDraft, null);
+  assert.equal(await controller.restoreOriginal(), false);
+  assert.deepEqual(calls.writes, ['Enhanced text']);
+});
+
 test('draft revision changes during the request prevent replacement', async () => {
   const fixtureState = fixture();
   const { controller, calls } = fixtureState;
