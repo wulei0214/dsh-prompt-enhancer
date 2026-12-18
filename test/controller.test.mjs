@@ -218,6 +218,26 @@ test('successful enhancement replaces the unchanged draft and can restore the or
   assert.equal(fixtureState.draft.text, 'Current draft');
 });
 
+test('clearing the draft closes the old restore state before a new draft is entered', async () => {
+  const fixtureState = fixture();
+  const { controller, calls } = fixtureState;
+  await controller.refreshConfig();
+  assert.equal(await controller.start('Current draft'), true);
+  assert.equal(await controller.applyResult(1), true);
+
+  fixtureState.draft = { text: '', revision: 2 };
+  controller.close();
+  assert.equal(controller.getSnapshot().originalDraft, null);
+  assert.equal(await controller.restoreOriginal(), false);
+  assert.deepEqual(calls.writes, ['Enhanced text']);
+
+  fixtureState.draft = { text: 'New draft', revision: 3 };
+  assert.equal(await controller.start('New draft'), true);
+  assert.equal(await controller.applyResult(3), true);
+  assert.equal(await controller.restoreOriginal(), true);
+  assert.deepEqual(calls.writes, ['Enhanced text', 'Enhanced text', 'New draft']);
+});
+
 test('draft revision changes during the request prevent replacement', async () => {
   const fixtureState = fixture();
   const { controller, calls } = fixtureState;

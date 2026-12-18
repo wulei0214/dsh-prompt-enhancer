@@ -198,7 +198,8 @@ export function createController({
     }
     ++copySeq;
     set({
-      phase: 'idle', requestModel: null, result: null, text: '', error: null, copyStatus: 'idle',
+      phase: 'idle', requestModel: null, result: null, text: '', originalDraft: null,
+      error: null, copyStatus: 'idle',
     });
   }
 
