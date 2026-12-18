@@ -123,8 +123,23 @@ test('built browser artifact mounts the shared strict contribution without unsaf
 test('browser artifact replaces drafts without submitting messages or opening its own HTTP transport', () => {
   const source = read('client.js');
   assert.match(source, /actions\.setDraft\(text\)/);
+  assert.match(source, /controller\.noteDraft\(draft\)/);
   assert.doesNotMatch(source, /\bsubmit\s*\(/);
   assert.doesNotMatch(source, /\bfetch\s*\(/);
   assert.doesNotMatch(source, /XMLHttpRequest|WebSocket\(/);
   assert.match(source, /ctx\.remote\.\$mount/);
+});
+
+test('browser artifact uses an icon-only trigger with tooltip and no legacy text-button styles', () => {
+  const source = read('client.js');
+  for (const className of ['dsh-pe-entry', 'dsh-pe-trigger', 'dsh-pe-tooltip', 'dsh-pe-icon', 'dsh-pe-spin', 'dsh-pe-sr']) {
+    assert.ok(source.includes(`.${className}`) || source.includes(`'${className}'`), `missing ${className}`);
+  }
+  for (const obsolete of ['dsh-pe-button', 'dsh-pe-status', 'dsh-pe-progress', 'dsh-pe-indeterminate']) {
+    assert.equal(source.includes(obsolete), false, `obsolete style ${obsolete} remains`);
+  }
+  assert.match(source, /aria-label/);
+  assert.match(source, /aria-description/);
+  assert.match(source, /role: 'tooltip'/);
+  assert.match(source, /M12 3c\.8 5\.3/);
 });

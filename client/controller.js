@@ -57,6 +57,7 @@ export function createController({
   let requestSeq = 0;
   let configSeq = 0;
   let copySeq = 0;
+  let emptyCloseTimer = null;
   let currentSessionId = sessionId;
   let state = Object.freeze({
     phase: 'idle',
@@ -189,8 +190,38 @@ export function createController({
     set({ phase: 'cancelled', result: null, text: '', error: null, copyStatus: 'idle' });
   }
 
+  function cancelEmptyClose() {
+    if (emptyCloseTimer === null) return;
+    clearTimeout(emptyCloseTimer);
+    emptyCloseTimer = null;
+  }
+
+  /**
+   * 用户清空草稿后关闭恢复状态；短暂的空草稿快照（编辑器改写过程中的中间态）不能清除成功结果。
+   */
+  function noteDraft(text) {
+    if (disposed) return;
+    if (typeof text === 'string' && text.trim()) {
+      cancelEmptyClose();
+      return;
+    }
+    if (emptyCloseTimer !== null) return;
+    emptyCloseTimer = setTimeout(() => {
+      emptyCloseTimer = null;
+      if (disposed) return;
+      let current;
+      try {
+        current = draftOf(getDraft());
+      } catch {
+        return;
+      }
+      if (current && !current.text.trim()) close();
+    }, 120);
+  }
+
   function close() {
     if (disposed) return;
+    cancelEmptyClose();
     if (active) {
       active.controller.abort();
       active = undefined;
@@ -279,12 +310,13 @@ export function createController({
     ++requestSeq;
     ++configSeq;
     ++copySeq;
+    cancelEmptyClose();
     listeners.clear();
   }
 
   return {
     get sessionId() { return currentSessionId; },
-    getSnapshot, subscribe, refreshConfig, start, cancel, close, setText, copyResult,
+    getSnapshot, subscribe, refreshConfig, start, cancel, close, noteDraft, setText, copyResult,
     applyResult, restoreOriginal, dispose,
   };
 }
