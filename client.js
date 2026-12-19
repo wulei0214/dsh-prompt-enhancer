@@ -8,8 +8,7 @@ const NAMESPACE = 'promptEnhancer';
 const SESSION_ID_TYPE = '@deepseek-ai/dsh-session/types#SessionId';
 const LIMITS = Object.freeze({
   draftMax: 20000,
-  maxTokens: Object.freeze({ min: 256, max: 8192, default: 2048 }),
-  preferenceMax: 1000,
+  maxTokens: Object.freeze({ default: 2048 }),
 });
 
 function objectParser(fields) {
@@ -381,6 +380,7 @@ const zh = {
   error_PROVIDER_BUSY: '当前会话模型繁忙或额度不足，请稍后重试或切换会话模型。',
   error_PROVIDER_CONFIG: '当前会话模型拒绝了请求，请切换模型或检查该线路配置。',
   error_RESPONSE_TRUNCATED: '输出达到长度上限，未用不完整结果替换草稿。',
+  error_REASONING_TRUNCATED: '模型把输出额度用在了推理上，未生成可见文本；请降低推理强度或切换模型后重试。',
   error_INVALID_RESPONSE: '返回结果格式异常，请重试。',
   error_DRAFT_CHANGED: '草稿已变化，未覆盖你的新内容。请重试。',
   error_DRAFT_WRITE_FAILED: '无法更新输入框，请重试。',
@@ -415,6 +415,7 @@ const en = {
   error_PROVIDER_BUSY: 'The selected session model is busy or out of quota. Try again later or switch models.',
   error_PROVIDER_CONFIG: 'The selected session model rejected the request. Switch models or check that route configuration.',
   error_RESPONSE_TRUNCATED: 'The output reached its length limit. The incomplete result was not used to replace the draft.',
+  error_REASONING_TRUNCATED: 'The model used its output budget for reasoning and produced no visible text. Lower the reasoning effort or switch models and try again.',
   error_INVALID_RESPONSE: 'The response format was invalid. Try again.',
   error_DRAFT_CHANGED: 'The draft changed while enhancing, so your new text was not overwritten. Try again.',
   error_DRAFT_WRITE_FAILED: 'Could not update the input box. Try again.',

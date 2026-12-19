@@ -111,7 +111,7 @@ test('built browser artifact mounts only the conversation icon and no settings p
     assert.equal(composer.options.locale, 'promptEnhancer');
     assert.equal(typeof composer.component, 'function');
     assert.equal(dictionaries.namespace, 'promptEnhancer');
-    for (const key of ['action', 'loading', 'cancel', 'restoreOriginal', 'error_MODEL_NOT_SELECTED', 'error_PROVIDER_BUSY']) {
+    for (const key of ['action', 'loading', 'cancel', 'restoreOriginal', 'error_MODEL_NOT_SELECTED', 'error_PROVIDER_BUSY', 'error_REASONING_TRUNCATED']) {
       assert.ok(dictionaries.values.zh[key], `missing zh.${key}`);
       assert.ok(dictionaries.values.en[key], `missing en.${key}`);
     }
@@ -158,7 +158,10 @@ test('shared limits stay centralized in the source files', () => {
   }
   assert.equal(LIMITS.draftMax, 20000);
   assert.equal(LIMITS.maxTokens.default, 2048);
-  assert.equal(LIMITS.maxTokens.max, 8192);
+  assert.deepEqual(LIMITS, {
+    draftMax: 20000,
+    maxTokens: { default: 2048 },
+  });
 });
 
 test('zh and en dictionaries expose identical key sets', async () => {
