@@ -27,11 +27,13 @@ function harness({
   runMaintenance,
   stream: customStream,
   timeoutMs,
+  status = 'idle',
 } = {}) {
   const calls = { dispatched: [], maintenance: 0, modelReads: 0 };
   let current = selected;
   const agent = {
     id: 'session-1',
+    status,
     model: {
       current() {
         calls.modelReads += 1;
@@ -91,11 +93,19 @@ test('a non-live agent or aborted caller is rejected before dispatch', async () 
 test('busy maintenance lock rejects enhancement without dispatching', async () => {
   const result = harness({ maintenanceError: new Error('secret maintenance detail') });
   await assert.rejects(result.enhancer.enhance(result.agent, 'Draft'), error => {
-    assert.equal(error.code, 'AGENT_BUSY');
-    assert.equal(error.message, 'The session is busy');
+    // 拿不到维护锁但回合没在跑：这是上一次增强还没收尾，不是会话在运行。
+    assert.equal(error.code, 'ENHANCE_PENDING');
+    assert.equal(error.message, 'The previous enhancement is still finishing');
     assert.equal(error.message.includes('secret maintenance detail'), false);
     return true;
   });
+  assert.equal(result.calls.dispatched.length, 0);
+});
+
+test('a running turn is reported as SESSION_RUNNING before the maintenance lock', async () => {
+  const result = harness({ status: 'running' });
+  await assert.rejects(result.enhancer.enhance(result.agent, 'Draft'), { code: 'SESSION_RUNNING' });
+  assert.equal(result.calls.maintenance, 0);
   assert.equal(result.calls.dispatched.length, 0);
 });
 
@@ -323,6 +333,30 @@ test('caller cancellation aborts the stream and closes its iterator', async () =
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
   assert.equal(closeCount, 1);
+});
+
+test('cancellation releases the maintenance lock without waiting for the iterator to close', async () => {
+  const controller = new AbortController();
+  let notifyStarted;
+  const started = new Promise(resolve => { notifyStarted = resolve; });
+  const result = harness({
+    stream: () => ({
+      [Symbol.asyncIterator]() {
+        return {
+          next() { notifyStarted(); return new Promise(() => {}); },
+          // 永不 resolve：取消后维护锁不能被这次收尾拖住
+          return() { return new Promise(() => {}); },
+        };
+      },
+    }),
+  });
+  const pending = result.enhancer.enhance(result.agent, 'Draft', controller.signal);
+  await started;
+  const at = Date.now();
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  const waited = Date.now() - at;
+  assert.ok(waited < 500, `取消应立即释放维护锁，实际等待 ${waited}ms`);
 });
 
 test('disposing the enhancer aborts and drains an active request', async () => {
