@@ -358,7 +358,7 @@ const NS = 'promptEnhancer';
 const zh = {
   action: '增强提示词',
   loading: '正在增强当前草稿…',
-  loadingHint: '模型正在生成，可以随时取消。',
+  loadingHint: '模型正在生成，通常十几秒到一分钟，可以随时取消。',
   cancel: '取消',
   restoreOriginal: '恢复原文',
   emptyDraft: '请先输入草稿。',
@@ -371,6 +371,8 @@ const zh = {
   error_EMPTY_INPUT: '请先输入草稿。',
   error_INPUT_TOO_LONG: `草稿超过 ${LIMITS.draftMax.toLocaleString('en-US')} 字符上限，未发送。`,
   error_SERVICE_UNAVAILABLE: '增强服务不可用。',
+  error_ENHANCE_PENDING: '上一次增强还在收尾，请稍候再试。',
+  error_SESSION_RUNNING: '会话正在运行，请等本轮结束后再增强。',
   error_AGENT_BUSY: '会话正在运行，当前请求未发送；请等待后再试。',
   error_AGENT_NOT_LIVE: '目标会话已不可用，请切换会话后重试。',
   error_EMPTY_RESPONSE: '模型没有返回可用的文本结果。',
@@ -393,7 +395,7 @@ const zh = {
 const en = {
   action: 'Enhance prompt',
   loading: 'Enhancing the current draft…',
-  loadingHint: 'The model is responding. You can cancel at any time.',
+  loadingHint: 'The model is responding; it usually takes 10–60 seconds. You can cancel at any time.',
   cancel: 'Cancel',
   restoreOriginal: 'Restore original',
   emptyDraft: 'Enter a draft first.',
@@ -406,6 +408,8 @@ const en = {
   error_EMPTY_INPUT: 'Enter a draft first.',
   error_INPUT_TOO_LONG: `The draft exceeds ${LIMITS.draftMax.toLocaleString('en-US')} characters and was not sent.`,
   error_SERVICE_UNAVAILABLE: 'Enhancement service unavailable.',
+  error_ENHANCE_PENDING: 'The previous enhancement is still finishing. Try again in a moment.',
+  error_SESSION_RUNNING: 'The session is running a turn. Enhance again once it ends.',
   error_AGENT_BUSY: 'The session is busy and the request was not sent. Try again when it is idle.',
   error_AGENT_NOT_LIVE: 'The target session is no longer available. Switch sessions and try again.',
   error_EMPTY_RESPONSE: 'The model returned no usable text.',
@@ -520,7 +524,7 @@ function createView(React, dependencies) {
     const errorMessage = phase === 'error' ? errorText(t, state.error) : null;
     const stateName = phase === 'loading' ? 'loading' : hasOriginal ? 'success' : phase === 'error' ? 'error' : 'idle';
     const tip = phase === 'loading'
-      ? t('cancel')
+      ? [t('cancel'), t('loadingHint')].join(' · ')
       : hasOriginal
         ? t('restoreOriginal')
         : errorMessage

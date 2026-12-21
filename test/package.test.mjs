@@ -12,7 +12,7 @@ const manifest = JSON.parse(read('package.json'));
 
 test('manifest, locales, patch, icon and docs are internally consistent', () => {
   assert.equal(manifest.name, '@local/dsh-prompt-enhancer');
-  assert.equal(manifest.version, '0.2.0');
+  assert.equal(manifest.version, '0.2.1');
   assert.equal(manifest.private, true);
   assert.equal(manifest.type, 'module');
   assert.equal(manifest.engines.dsh, '>=0.3.0-rc.2 <0.3.1');
